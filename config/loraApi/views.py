@@ -1012,6 +1012,15 @@ def complete_invoice_reprint(request):
     return JsonResponse({'status': 'ok', 'success': success})
 
 
+STOCKTAKE_REFERENCE_REQUIRED = 'Enter a reference: why this stock take is being done.'
+
+
+def stocktake_reference(payload):
+    """The reason typed for a stock take, trimmed to fit the column ('' when missing)."""
+    value = payload.get('reference', '') if isinstance(payload, dict) else ''
+    return ' '.join(str(value or '').split())[:255]
+
+
 @login_required(login_url='/login/')
 @csrf_exempt
 def adjust_main_stock(request):
@@ -1024,11 +1033,14 @@ def adjust_main_stock(request):
         product_name = str(payload.get('product_name', '')).strip()
         branch = str(payload.get('branch', '')).strip()
         quantity = Decimal(str(payload.get('quantity')))
-    except (TypeError, ValueError, InvalidOperation):
+        reference = stocktake_reference(payload)
+    except (TypeError, ValueError, InvalidOperation, json.JSONDecodeError):
         return JsonResponse({'status': 'error', 'message': 'Product ID and quantity are required.'}, status=400)
 
     if product_id <= 0 or not product_name or not branch or quantity < 0 or quantity != whole_quantity(quantity):
         return JsonResponse({'status': 'error', 'message': 'Product, branch, and a non-negative whole-number stock value are required.'}, status=400)
+    if not reference:
+        return JsonResponse({'status': 'error', 'message': STOCKTAKE_REFERENCE_REQUIRED}, status=400)
 
     for attempt in range(3):
         try:
@@ -1051,6 +1063,7 @@ def adjust_main_stock(request):
                     quantity=quantity,
                     target_quantity=quantity,
                     created_by=request.user.get_username(),
+                    reference=reference,
                 )
             break
         except OperationalError as error:
@@ -1071,12 +1084,15 @@ def stocktake_branch_products(request):
         payload = json.loads(request.body or '{}')
         branch = str(payload.get('branch', '')).strip()
         pin = str(payload.get('pin', '')).strip()
+        reference = stocktake_reference(payload)
     except json.JSONDecodeError:
         return JsonResponse({'status': 'error', 'message': 'Invalid JSON'}, status=400)
     if not branch:
         return JsonResponse({'status': 'error', 'message': 'Branch is required.'}, status=400)
     if not pin or not request.user.check_password(pin):
         return JsonResponse({'status': 'error', 'message': 'Enter the correct PIN for your signed-in account.'}, status=403)
+    if not reference:
+        return JsonResponse({'status': 'error', 'message': STOCKTAKE_REFERENCE_REQUIRED}, status=400)
 
     batch_id = uuid.uuid4().hex
     queued_transfers = []
@@ -1125,6 +1141,7 @@ def stocktake_branch_products(request):
                 created_by=request.user.get_username(),
                 before_branch_quantity=product.available_quantity,
                 before_movement_balance=product.pos_movement_balance,
+                reference=reference,
             ))
 
         StockTransfer.objects.bulk_create(queued_transfers)
@@ -1155,6 +1172,7 @@ def submit_branch_stock_updates(request):
     updates = payload.get('updates') if isinstance(payload, dict) else None
     if not isinstance(updates, list) or not updates:
         return JsonResponse({'status': 'error', 'message': 'Add at least one stock update before submitting.'}, status=400)
+    reference = stocktake_reference(payload)
 
     now = timezone.now()
     online_branches = {
@@ -1212,6 +1230,9 @@ def submit_branch_stock_updates(request):
             'quantity': quantity,
         })
 
+    if not reference and any(item['mode'] == 'stocktake' for item in validated_updates):
+        return JsonResponse({'status': 'error', 'message': STOCKTAKE_REFERENCE_REQUIRED}, status=400)
+
     with transaction.atomic():
         transfers = []
         for index, item in enumerate(validated_updates):
@@ -1242,6 +1263,7 @@ def submit_branch_stock_updates(request):
                 quantity=item['quantity'],
                 target_quantity=item['quantity'] if is_stocktake else None,
                 created_by=request.user.get_username(),
+                reference=reference,
             ))
 
         StockTransfer.objects.bulk_create(transfers)
@@ -1416,6 +1438,7 @@ def stocktake_branch_reports(request):
         pending=Count('transfer_id', filter=Q(status='pending', claimed_at__isnull=True)),
         in_progress=Count('transfer_id', filter=Q(status='processing') | Q(status='pending', claimed_at__isnull=False)),
         created_by=Max('created_by'),
+        reference=Max('reference'),
     ).order_by('-started')
     return JsonResponse({
         'status': 'ok',
@@ -1430,6 +1453,7 @@ def stocktake_branch_reports(request):
             'pending': row['pending'],
             'in_progress': row['in_progress'],
             'created_by': row['created_by'] or '',
+            'reference': row['reference'] or '',
         } for row in rows[:200]],
     })
 
@@ -1495,6 +1519,7 @@ def repair_stocktake_branch_batch(request, batch_id):
                 before_movement_balance=product.pos_movement_balance if product else None,
                 repair_of=original.transfer_id,
                 repair_amount=Decimal(corrections[original.transfer_id]['to_apply']),
+                reference=f'Correction: {original.reference}'[:255] if original.reference else 'Correction of earlier adjustment',
             ))
         StockTransfer.objects.bulk_create(queued)
     return JsonResponse({
@@ -1520,12 +1545,15 @@ def stocktake_branch_product(request):
         product_id = int(payload.get('product_id'))
         quantity = Decimal(str(payload.get('quantity')))
         pin = str(payload.get('pin', '')).strip()
+        reference = stocktake_reference(payload)
     except (TypeError, ValueError, InvalidOperation, json.JSONDecodeError):
         return JsonResponse({'status': 'error', 'message': 'Branch, product and a counted quantity are required.'}, status=400)
     if not branch or quantity < 0 or quantity != quantity.to_integral_value():
         return JsonResponse({'status': 'error', 'message': 'Enter a whole quantity of 0 or more.'}, status=400)
     if not pin or not request.user.check_password(pin):
         return JsonResponse({'status': 'error', 'message': 'Enter the correct PIN for your signed-in account.'}, status=403)
+    if not reference:
+        return JsonResponse({'status': 'error', 'message': STOCKTAKE_REFERENCE_REQUIRED}, status=400)
     product = ProductCatalog.objects.filter(branch__iexact=branch, product_id=product_id).first()
     if product is None:
         return JsonResponse({'status': 'error', 'message': 'That product is not at this branch.'}, status=404)
@@ -1562,6 +1590,7 @@ def stocktake_branch_product(request):
             created_by=request.user.get_username(),
             before_branch_quantity=product.available_quantity,
             before_movement_balance=product.pos_movement_balance,
+            reference=reference,
         )
     return JsonResponse({'status': 'ok', 'transfer_id': transfer.transfer_id, 'quantity': str(quantity)})
 
@@ -1976,6 +2005,7 @@ def stock_movements(request):
                 'branch_sync': 'POS sales',
                 'pos_stock_snapshot': 'POS stock sync',
             }.get(movement.source, movement.source or 'System'),
+            'reference': movement.reference,
             'created_at': movement.created_at.isoformat(),
         }))
 
@@ -2135,6 +2165,7 @@ def product_movement_history_api(request):
             'balance': str(running_balances[movement.product_id]),
             'branch': movement.branch or 'Main stock',
             'source': 'Sold' if movement.movement_type == 'sold' else (movement.source or 'System'),
+            'reference': movement.reference,
             'created_at': movement.created_at.isoformat(),
         })
     # Closing balance = each product's balance after its last movement in the
@@ -2245,6 +2276,7 @@ def stock_transfer_logs(request):
                 'target_quantity': str(transfer.target_quantity) if transfer.target_quantity is not None else None,
                 'status': transfer.status,
                 'created_by': transfer.created_by or 'System',
+                'reference': transfer.reference,
                 'created_at': transfer.created_at.isoformat(),
                 'completed_at': transfer.completed_at.isoformat() if transfer.completed_at else None,
             }
@@ -2328,6 +2360,7 @@ def whatsapp_stock_lookup(request):
                 'to_quantity': str(after),
                 'change': str(after - before) if before is not None else None,
                 'adjusted_by': row.source.removesuffix(' (stock take)').strip() or 'System',
+                'reference': row.reference,
                 'adjusted_at': row.created_at.astimezone(stock_timezone).isoformat(),
             })
 
@@ -2407,6 +2440,7 @@ def movement_adjustment_history_api(request):
             Q(product_name__icontains=query_text)
             | Q(branch__icontains=query_text)
             | Q(created_by__icontains=query_text)
+            | Q(reference__icontains=query_text)
             | Q(transfer_id__icontains=query_text)
         )
         if query_text.isdigit():
@@ -2435,6 +2469,7 @@ def movement_adjustment_history_api(request):
                 'product_name': transfer.product_name,
                 'quantity': str(transfer.target_quantity),
                 'created_by': transfer.created_by or 'System',
+                'reference': transfer.reference,
                 'created_at': transfer.created_at.isoformat(),
                 'completed_at': transfer.completed_at.isoformat() if transfer.completed_at else None,
                 'status': 'in_progress' if transfer.status == 'processing' or (transfer.status == 'pending' and transfer.claimed_at) else transfer.status,
@@ -4503,6 +4538,7 @@ def complete_stock_transfer(request):
                             movement_type='stocktake',
                             quantity=applied_quantity,
                             source=movement_source,
+                            reference=transfer.reference,
                         )
                 elif not created and not transfer.branch_stock_applied:
                     catalog.product_name = transfer.product_name or catalog.product_name
@@ -4525,6 +4561,7 @@ def complete_stock_transfer(request):
                         movement_type='received',
                         quantity=transfer.quantity,
                         source=transfer_movement_source(transfer),
+                        reference=transfer.reference,
                     )
                 if is_stock_take or applied_stock:
                     catalog.pending_stock_adjustment = True

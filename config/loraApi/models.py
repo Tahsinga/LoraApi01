@@ -108,6 +108,8 @@ class StockTransfer(models.Model):
 	last_error = models.CharField(max_length=500, blank=True, default='')
 	# Correction worked out on the website: units to take off (negative: put back).
 	repair_amount = models.DecimalField(max_digits=18, decimal_places=0, null=True, blank=True)
+	# Why the stock take was done, typed by the user; copied to the movement row.
+	reference = models.CharField(max_length=255, blank=True, default='')
 
 	class Meta:
 		ordering = ['created_at']
@@ -132,6 +134,8 @@ class StockMovement(models.Model):
 	quantity = models.DecimalField(max_digits=18, decimal_places=0)
 	created_at = models.DateTimeField(auto_now_add=True)
 	source = models.CharField(max_length=100, blank=True, default='')
+	# Why the stock take was done (from the StockTransfer that created this row).
+	reference = models.CharField(max_length=255, blank=True, default='')
 
 	class Meta:
 		ordering = ['created_at']

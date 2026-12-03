@@ -121,6 +121,9 @@
             <option value="add">Add stock — send more to branch</option>
           </select>
         </label>
+        <label for="update-reference">Reference
+          <input id="update-reference" type="text" maxlength="255" placeholder="Why is this stock take being done?">
+        </label>
         <p id="update-summary" class="update-summary">Click a branch quantity to stage an update.</p>
         <button id="clear-updates" class="clear-button" type="button" disabled>Clear staged edits</button>
         <button id="submit-updates" type="button" disabled>Submit stock updates</button>
@@ -394,6 +397,13 @@
         quantity: update.quantity,
       };
     });
+    const reference = document.getElementById('update-reference').value.trim();
+    if (!reference && updates.some(update => update.mode === 'stocktake')) {
+      updateMessage.textContent = 'Enter a reference: why this stock take is being done.';
+      updateMessage.classList.add('error');
+      document.getElementById('update-reference').focus();
+      return;
+    }
     if (updates.some(update => !update.branch || !update.product_name)) {
       updateMessage.textContent = 'Some staged products are no longer in the matrix. Refresh and clear or restage them.';
       updateMessage.classList.add('error');
@@ -410,12 +420,13 @@
         method: 'POST',
         headers: {'Accept': 'application/json', 'Content-Type': 'application/json'},
         credentials: 'same-origin',
-        body: JSON.stringify({updates}),
+        body: JSON.stringify({updates, reference}),
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.message || `Could not submit stock updates (HTTP ${response.status}).`);
       stagedUpdates.clear();
       editingKey = '';
+      document.getElementById('update-reference').value = '';
       updateMessage.textContent = `${data.queued} stock update${data.queued === 1 ? '' : 's'} queued. Branches will apply them when they sync.`;
       await loadMatrix();
     } catch (error) {
