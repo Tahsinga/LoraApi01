@@ -58,7 +58,7 @@
   <main>
     <form id="adjustment-filters" class="filters">
       <label>Branch<select id="branch-filter"><option value="">All branches</option></select></label>
-      <label>Search<input id="adjustment-search" type="search" placeholder="Product, ID, branch, or user"></label>
+      <label>Search<input id="adjustment-search" type="search" placeholder="Product, ID, branch, user, or reference"></label>
       <label>From<input id="from-date" type="date"></label>
       <label>To<input id="to-date" type="date"></label>
       <button type="submit">Refresh</button>
@@ -84,10 +84,10 @@
 
   function renderAdjustments(rows) {
     auditTable.innerHTML = rows.length
-      ? `<table><thead><tr><th>Branch</th><th>Product</th><th>Movement target</th><th>Done by</th><th>Requested</th><th>Completed</th><th>Status</th></tr></thead><tbody>${rows.map(row => {
+      ? `<table><thead><tr><th>Branch</th><th>Product</th><th>Movement target</th><th>Done by</th><th>Reference</th><th>Requested</th><th>Completed</th><th>Status</th></tr></thead><tbody>${rows.map(row => {
         const status = ['completed','in_progress','pending','failed','cancelled'].includes(row.status) ? row.status : 'failed';
         const statusLabel = status.replace('_', ' ');
-        return `<tr><td>${escapeHtml(row.branch)}</td><td class="product">${escapeHtml(row.product_name)}<small>ID ${escapeHtml(row.product_id)}</small></td><td><strong>${escapeHtml(row.quantity)}</strong></td><td>${escapeHtml(row.created_by)}</td><td>${escapeHtml(formatDate(row.created_at))}</td><td>${escapeHtml(formatDate(row.completed_at))}</td><td><span class="status ${status}">${escapeHtml(statusLabel)}</span></td></tr>`;
+        return `<tr><td>${escapeHtml(row.branch)}</td><td class="product">${escapeHtml(row.product_name)}<small>ID ${escapeHtml(row.product_id)}</small></td><td><strong>${escapeHtml(row.quantity)}</strong></td><td>${escapeHtml(row.created_by)}</td><td>${escapeHtml(row.reference || '-')}</td><td>${escapeHtml(formatDate(row.created_at))}</td><td>${escapeHtml(formatDate(row.completed_at))}</td><td><span class="status ${status}">${escapeHtml(statusLabel)}</span></td></tr>`;
       }).join('')}</tbody></table>`
       : '<p class="empty">No movement adjustments match these filters.</p>';
   }

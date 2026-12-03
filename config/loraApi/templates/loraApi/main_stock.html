@@ -366,6 +366,7 @@
     .movement-table .stocktake { color:#7048a8; font-weight:700; }
     .movement-table .maintained { color:#596579; font-weight:700; }
     .movement-table .adjusted { color:#596579; font-weight:700; }
+    .movement-table small { display:block; margin-top:3px; color:var(--muted); font:10px Arial,sans-serif; }
     .transfer-table { width:100%; border-collapse:collapse; min-width:760px; }
     .transfer-table th { padding:11px 13px; color:var(--muted); border-bottom:1px solid var(--line); text-align:left; font:700 10px Arial,sans-serif; letter-spacing:.8px; text-transform:uppercase; }
     .transfer-table td { padding:13px; border-bottom:1px solid var(--line); font:11px Arial,sans-serif; }
@@ -454,6 +455,7 @@
           <label class="product-picker">Product<input id="main-stock-search" type="search" autocomplete="off" required placeholder="Type product name"><datalist id="main-stock-products"></datalist><div id="main-stock-product-options" class="product-picker-options" role="listbox"></div></label>
           <input id="main-stock-product" type="hidden"><input id="main-stock-name" type="hidden">
           <label>Stock-take value<input id="main-stock-quantity" type="number" min="0" step="1" required placeholder="Enter current stock"></label>
+          <label>Reference<input id="main-stock-reference" type="text" maxlength="255" required placeholder="Why is this stock take being done?"></label>
           <button id="main-stock-submit" type="submit">Update main stock</button>
         </form>
         <div id="main-stock-notice" class="notice" role="status"></div>
@@ -575,6 +577,7 @@
       <form id="movement-adjustment-confirm-form">
         <h2 id="movement-adjustment-confirm-title">Confirm movement adjustment</h2>
         <p id="movement-adjustment-confirm-description" class="sub"></p>
+        <label>Reference<input id="movement-adjustment-reference" type="text" maxlength="255" required placeholder="Why is this stock take being done?"></label>
         <label>Your login PIN / account password<input id="movement-adjustment-pin" type="password" autocomplete="current-password" required></label>
         <div class="movement-adjustment-actions"><button id="movement-adjustment-cancel" class="movement-adjustment-cancel" type="button">Cancel</button><button id="movement-adjustment-submit" type="submit">Confirm adjustment</button></div>
         <p id="movement-adjustment-confirm-status" class="notice" role="status"></p>
@@ -617,6 +620,7 @@
         <p id="set-stock-product" class="sub"></p>
         <div class="set-stock-now"><div><span>Branch balance</span><strong id="set-stock-branch">-</strong></div><div><span>Movement balance</span><strong id="set-stock-movement">-</strong></div></div>
         <label>Counted quantity<input id="set-stock-quantity" type="number" min="0" step="1" required></label>
+        <label>Reference<input id="set-stock-reference" type="text" maxlength="255" required placeholder="Why is this stock take being done?"></label>
         <label>Your PIN<input id="set-stock-pin" type="password" autocomplete="current-password" required></label>
         <p class="set-stock-note">The branch sets both its stock and its movement in Quantum to exactly this number on its next sync. Sales made before that are not counted, so enter what is on the shelf now.</p>
         <p id="set-stock-status" class="set-stock-status" role="status" aria-live="polite"></p>
@@ -963,7 +967,7 @@
   }
   function renderProductMovementHistory(movements) {
     productMovementTable.innerHTML = movements.length
-      ? `<table class="movement-table"><thead><tr><th>Product</th><th>Movement</th><th>Quantity</th><th>Stock balance</th><th>Branch</th><th>Added by / source</th><th>When</th></tr></thead><tbody>${movements.map(item => { const labels = {stocktake:'Movement adjustment'}; return `<tr><td class="product-name">${escapeHtml(item.product_name)}<small> ID ${escapeHtml(item.product_id)}</small></td><td class="${escapeHtml(item.movement_type)}">${escapeHtml(labels[item.movement_type] || item.movement_type)}</td><td>${escapeHtml(item.quantity)}</td><td><strong>${escapeHtml(item.balance)}</strong></td><td>${escapeHtml(item.branch)}</td><td>${escapeHtml(item.source)}</td><td>${escapeHtml(new Intl.DateTimeFormat(undefined, {dateStyle:'medium', timeStyle:'short'}).format(new Date(item.created_at)))}</td></tr>`; }).join('')}</tbody></table>`
+      ? `<table class="movement-table"><thead><tr><th>Product</th><th>Movement</th><th>Quantity</th><th>Stock balance</th><th>Branch</th><th>Added by / source</th><th>Reference</th><th>When</th></tr></thead><tbody>${movements.map(item => { const labels = {stocktake:'Movement adjustment'}; return `<tr><td class="product-name">${escapeHtml(item.product_name)}<small> ID ${escapeHtml(item.product_id)}</small></td><td class="${escapeHtml(item.movement_type)}">${escapeHtml(labels[item.movement_type] || item.movement_type)}</td><td>${escapeHtml(item.quantity)}</td><td><strong>${escapeHtml(item.balance)}</strong></td><td>${escapeHtml(item.branch)}</td><td>${escapeHtml(item.source)}</td><td>${escapeHtml(item.reference || '-')}</td><td>${escapeHtml(new Intl.DateTimeFormat(undefined, {dateStyle:'medium', timeStyle:'short'}).format(new Date(item.created_at)))}</td></tr>`; }).join('')}</tbody></table>`
       : '<p class="empty">No movements match these dates.</p>';
   }
   async function loadProductMovementHistory() {
@@ -1255,7 +1259,7 @@
     }
   }
   function fillAdjustmentDates(batches, selected) {
-    adjustmentReportDate.innerHTML = batches.map(batch => `<option value="${escapeHtml(batch.batch_id)}">${escapeHtml(reportDateTime(batch.started))} · ${escapeHtml(batch.created_by || 'unknown')} · ${escapeHtml(batch.completed.toLocaleString())}/${escapeHtml(batch.total.toLocaleString())} done</option>`).join('');
+    adjustmentReportDate.innerHTML = batches.map(batch => `<option value="${escapeHtml(batch.batch_id)}">${escapeHtml(reportDateTime(batch.started))} · ${escapeHtml(batch.created_by || 'unknown')}${batch.reference ? ` · ${escapeHtml(batch.reference)}` : ''} · ${escapeHtml(batch.completed.toLocaleString())}/${escapeHtml(batch.total.toLocaleString())} done</option>`).join('');
     if (selected && batches.some(batch => batch.batch_id === selected)) adjustmentReportDate.value = selected;
   }
   async function refreshAdjustmentDates(branch) {
@@ -1460,7 +1464,7 @@
       const response = await fetch('/api/stock/branch/stocktake-all/', {
         method: 'POST',
         headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({branch: pendingMovementAdjustment.branch, pin: movementAdjustmentPin.value}),
+        body: JSON.stringify({branch: pendingMovementAdjustment.branch, pin: movementAdjustmentPin.value, reference: document.querySelector('#movement-adjustment-reference').value.trim()}),
       });
       const data = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(data.message || 'Movement adjustments could not be queued.');
@@ -1468,6 +1472,7 @@
       pendingMovementAdjustment = null;
       movementAdjustmentConfirmDialog.close();
       movementAdjustmentPin.value = '';
+      document.querySelector('#movement-adjustment-reference').value = '';
       await showMovementAdjustmentProgress(branch, data);
     } catch (error) {
       movementAdjustmentConfirmStatus.textContent = error.message;
@@ -1632,6 +1637,7 @@
     document.querySelector('#set-stock-movement').textContent = product.movement_balance ?? '-';
     document.querySelector('#set-stock-quantity').value = '';
     document.querySelector('#set-stock-pin').value = '';
+    document.querySelector('#set-stock-reference').value = '';
     document.querySelector('#set-stock-status').textContent = '';
     setStockDialog.showModal();
     document.querySelector('#set-stock-quantity').focus();
@@ -1650,7 +1656,7 @@
       const response = await fetch('/api/stock/branch/stocktake-one/', {
         method: 'POST',
         headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({branch: setStockProduct.branch, product_id: setStockProduct.product.product_id, quantity, pin: pin.value}),
+        body: JSON.stringify({branch: setStockProduct.branch, product_id: setStockProduct.product.product_id, quantity, pin: pin.value, reference: document.querySelector('#set-stock-reference').value.trim()}),
       });
       const data = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(data.message || 'The stock could not be set.');
@@ -1809,7 +1815,7 @@
       const movements = (data.movements || []).sort((left, right) => new Date(right.created_at) - new Date(left.created_at));
       movementStatus.textContent = `${movements.length} movement${movements.length === 1 ? '' : 's'}`;
       stockMovements.innerHTML = movements.length
-        ? `<table class="movement-table"><thead><tr><th>Product</th><th>Type</th><th>Quantity</th><th>Source</th><th>Date</th></tr></thead><tbody>${movements.map(movement => { const createdAt = new Date(movement.created_at); const labels = {received:'New stock',sold:'Sold',stocktake:'Movement adjustment',maintained:'Maintained',adjusted:'Adjusted'}; const movementType = String(movement.movement_type || 'adjusted').toLowerCase(); return `<tr><td>${escapeHtml(movement.product_name)}<small>ID ${escapeHtml(movement.product_id)}</small></td><td class="${escapeHtml(movementType)}">${escapeHtml(labels[movementType] || movementType)}</td><td>${escapeHtml(movement.quantity)}</td><td>${escapeHtml(movement.source)}</td><td><time datetime="${escapeHtml(movement.created_at)}">${escapeHtml(new Intl.DateTimeFormat(undefined, {dateStyle:'medium', timeStyle:'short'}).format(createdAt))}</time></td></tr>`; }).join('')}</tbody></table>`
+        ? `<table class="movement-table"><thead><tr><th>Product</th><th>Type</th><th>Quantity</th><th>Source</th><th>Date</th></tr></thead><tbody>${movements.map(movement => { const createdAt = new Date(movement.created_at); const labels = {received:'New stock',sold:'Sold',stocktake:'Movement adjustment',maintained:'Maintained',adjusted:'Adjusted'}; const movementType = String(movement.movement_type || 'adjusted').toLowerCase(); return `<tr><td>${escapeHtml(movement.product_name)}<small>ID ${escapeHtml(movement.product_id)}</small></td><td class="${escapeHtml(movementType)}">${escapeHtml(labels[movementType] || movementType)}</td><td>${escapeHtml(movement.quantity)}</td><td>${escapeHtml(movement.source)}${movement.reference ? `<small>Ref: ${escapeHtml(movement.reference)}</small>` : ''}</td><td><time datetime="${escapeHtml(movement.created_at)}">${escapeHtml(new Intl.DateTimeFormat(undefined, {dateStyle:'medium', timeStyle:'short'}).format(createdAt))}</time></td></tr>`; }).join('')}</tbody></table>`
         : '<p class="empty">No stock movements recorded yet.</p>';
     } catch (error) {
       if (error.name === 'AbortError' || requestId !== stockMovementsRequestId) return;
@@ -2172,10 +2178,14 @@
       const productId = document.querySelector('#main-stock-product').value;
       const productName = document.querySelector('#main-stock-name').value;
       const quantity = document.querySelector('#main-stock-quantity').value;
+      const referenceInput = document.querySelector('#main-stock-reference');
+      const reference = referenceInput.value.trim();
       if (!productId || !productName) throw new Error('Select a product from the branch stock list first.');
       if (!Number.isFinite(Number(quantity)) || Number(quantity) < 0 || !Number.isInteger(Number(quantity))) throw new Error('Enter a non-negative whole-number stock value.');
-      mainStockQueue.push({ product_id: productId, product_name: productName, quantity, branch: selectedBranch.value });
+      if (!reference) throw new Error('Enter a reference: why this stock take is being done.');
+      mainStockQueue.push({ product_id: productId, product_name: productName, quantity, branch: selectedBranch.value, reference });
       mainStockForm.reset();
+      referenceInput.value = reference;
       renderMainStockQueue();
       mainStockNotice.className = 'notice ok';
       mainStockNotice.textContent = `${mainStockQueue.length} stock take${mainStockQueue.length === 1 ? '' : 's'} queued.`;

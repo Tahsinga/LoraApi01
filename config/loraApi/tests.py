@@ -1306,10 +1306,16 @@ class StockTransferTests(TestCase):
 			branch='BranchB', product_id=2402, product_name='New stock product', available_quantity=5,
 		)
 		main_balance = MainStockBalance.objects.get(product_id=999).quantity
+		no_reference = self.client.post('/api/stock/branch/updates/', data=json.dumps({'updates': [{
+			'branch': 'BranchA', 'product_id': 2401, 'product_name': 'Counted product', 'mode': 'stocktake', 'quantity': '8',
+		}]}), content_type='application/json')
+		self.assertEqual(no_reference.status_code, 400)
+		self.assertFalse(StockTransfer.objects.exists())
 
 		response = self.client.post(
 			'/api/stock/branch/updates/',
 			data=json.dumps({
+				'reference': 'Monthly count',
 				'updates': [
 					{
 						'branch': 'BranchA', 'product_id': 2401, 'product_name': 'Counted product',
@@ -1588,7 +1594,7 @@ class StockTransferTests(TestCase):
 		)
 		response = self.client.post(
 			'/api/stock/main/adjust/',
-			data=json.dumps({'product_id': 999, 'product_name': 'Test Product', 'quantity': 20, 'branch': 'BranchA'}),
+			data=json.dumps({'product_id': 999, 'product_name': 'Test Product', 'quantity': 20, 'branch': 'BranchA', 'reference': 'Monthly count'}),
 			content_type='application/json',
 		)
 
@@ -1636,7 +1642,7 @@ class StockTransferTests(TestCase):
 
 		response = self.client.post(
 			'/api/stock/branch/stocktake-all/',
-			data=json.dumps({'branch': 'BranchA', 'pin': 'TransferPass4182!'}),
+			data=json.dumps({'branch': 'BranchA', 'pin': 'TransferPass4182!', 'reference': 'Monthly count'}),
 			content_type='application/json',
 		)
 
@@ -1671,7 +1677,7 @@ class StockTransferTests(TestCase):
 		ProductCatalog.objects.create(branch='BranchA', product_id=5577, product_name='Not synced yet', available_quantity=3)
 		queued = self.client.post(
 			'/api/stock/branch/stocktake-all/',
-			data=json.dumps({'branch': 'BranchA', 'pin': 'TransferPass4182!'}),
+			data=json.dumps({'branch': 'BranchA', 'pin': 'TransferPass4182!', 'reference': 'Monthly count'}),
 			content_type='application/json',
 		).json()
 		batch_id = queued['batch_id']
@@ -1702,7 +1708,7 @@ class StockTransferTests(TestCase):
 		ProductCatalog.objects.create(branch='BranchA', product_id=5576, product_name='WILLARDS CORNFLAKES 500G', available_quantity=12)
 		batch_id = self.client.post(
 			'/api/stock/branch/stocktake-all/',
-			data=json.dumps({'branch': 'BranchA', 'pin': 'TransferPass4182!'}),
+			data=json.dumps({'branch': 'BranchA', 'pin': 'TransferPass4182!', 'reference': 'Monthly count'}),
 			content_type='application/json',
 		).json()['batch_id']
 		claimed = self.client.get('/api/stock/transfers/pending/?branch=BranchA&limit=25&live=1').json()['pending_transfers']
@@ -1731,7 +1737,7 @@ class StockTransferTests(TestCase):
 		ProductCatalog.objects.create(branch='Mini Market', product_id=5237, product_name='BAKERS INN BREAD 700G #B', available_quantity=42)
 		batch_id = self.client.post(
 			'/api/stock/branch/stocktake-all/',
-			data=json.dumps({'branch': 'Mini Market', 'pin': 'TransferPass4182!'}),
+			data=json.dumps({'branch': 'Mini Market', 'pin': 'TransferPass4182!', 'reference': 'Monthly count'}),
 			content_type='application/json',
 		).json()['batch_id']
 		# 1 sold while the adjustment waited; an older POSViewer then set the saved 42 anyway.
@@ -1762,7 +1768,7 @@ class StockTransferTests(TestCase):
 	def test_corrections_count_what_an_earlier_fix_already_took_off(self):
 		ProductCatalog.objects.create(branch='The Place', product_id=4899, product_name='WILLARDS THINGZ 75G', available_quantity=44)
 		batch_id = self.client.post(
-			'/api/stock/branch/stocktake-all/', data=json.dumps({'branch': 'The Place', 'pin': 'TransferPass4182!'}), content_type='application/json',
+			'/api/stock/branch/stocktake-all/', data=json.dumps({'branch': 'The Place', 'pin': 'TransferPass4182!', 'reference': 'Monthly count'}), content_type='application/json',
 		).json()['batch_id']
 		StockMovement.objects.create(branch='The Place', product_id=4899, product_name='WILLARDS THINGZ 75G', movement_type='sold', quantity=2, source='POS sales')
 		self.client.post('/api/stock/transfers/complete/', data=json.dumps({
@@ -1780,7 +1786,7 @@ class StockTransferTests(TestCase):
 
 	def test_adjustment_report_shows_why_a_product_failed(self):
 		ProductCatalog.objects.create(branch='BranchA', product_id=7001, product_name='Gone in Quantum', available_quantity=3)
-		batch_id = self.client.post('/api/stock/branch/stocktake-all/', data=json.dumps({'branch': 'BranchA', 'pin': 'TransferPass4182!'}), content_type='application/json').json()['batch_id']
+		batch_id = self.client.post('/api/stock/branch/stocktake-all/', data=json.dumps({'branch': 'BranchA', 'pin': 'TransferPass4182!', 'reference': 'Monthly count'}), content_type='application/json').json()['batch_id']
 		self.client.post('/api/stock/transfers/complete/', data=json.dumps({
 			'transfer_id': f'STOCKTAKE_BULK_{batch_id}_7001', 'branch': 'BranchA', 'success': False,
 			'error': 'Product 7001 was not found for company 412.',
@@ -1797,7 +1803,7 @@ class StockTransferTests(TestCase):
 			product_name='WILLARDS CORNFLAKES 500G', quantity=12, target_quantity=12,
 		)
 		post = lambda **body: self.client.post('/api/stock/branch/stocktake-one/', data=json.dumps({
-			'branch': 'BranchA', 'product_id': 5576, 'quantity': 11, 'pin': 'TransferPass4182!', **body,
+			'branch': 'BranchA', 'product_id': 5576, 'quantity': 11, 'pin': 'TransferPass4182!', 'reference': 'Monthly count', **body,
 		}), content_type='application/json')
 		self.assertEqual(post(pin='wrong').status_code, 403)
 		self.assertEqual(post(quantity=-1).status_code, 400)
@@ -1811,6 +1817,28 @@ class StockTransferTests(TestCase):
 		}), content_type='application/json')
 		product = ProductCatalog.objects.get(branch='BranchA', product_id=5576)
 		self.assertEqual((product.available_quantity, product.pos_movement_balance), (11, 11))
+
+	def test_stock_take_needs_a_reference_that_shows_on_the_movement_history(self):
+		ProductCatalog.objects.create(branch='BranchA', product_id=5577, product_name='WILLARDS CORNFLAKES 1KG', available_quantity=12, pos_movement_balance=12)
+		post = lambda **body: self.client.post('/api/stock/branch/stocktake-one/', data=json.dumps({
+			'branch': 'BranchA', 'product_id': 5577, 'quantity': 9, 'pin': 'TransferPass4182!', **body,
+		}), content_type='application/json')
+		missing = post(reference='   ')
+		self.assertEqual(missing.status_code, 400)
+		self.assertIn('reference', missing.json()['message'].lower())
+		self.assertFalse(StockTransfer.objects.exists())
+
+		self.assertEqual(post(reference='Damaged boxes written off').status_code, 200)
+		command = self.client.get('/api/stock/transfers/pending/?branch=BranchA&limit=25&live=1').json()['pending_transfers'][0]
+		self.client.post('/api/stock/transfers/complete/', data=json.dumps({
+			'transfer_id': command['id'], 'branch': 'BranchA', 'success': True, 'branch_quantity': 9, 'movement_balance': 9,
+		}), content_type='application/json')
+		movement = StockMovement.objects.get(product_id=5577, movement_type='stocktake')
+		self.assertEqual(movement.reference, 'Damaged boxes written off')
+		rows = self.client.get('/api/stock/movements/history/?branch=BranchA&product_id=5577').json()['movements']
+		self.assertEqual(rows[0]['reference'], 'Damaged boxes written off')
+		history = self.client.get('/api/stock/movement-adjustments/history/?q=damaged').json()['adjustments']
+		self.assertEqual([row['reference'] for row in history], ['Damaged boxes written off'])
 
 	def test_fix_command_carries_what_the_adjustment_set_and_earlier_fixes(self):
 		StockTransfer.objects.create(
@@ -1832,7 +1860,7 @@ class StockTransferTests(TestCase):
 	def test_branch_stocktake_all_requires_a_branch(self):
 		response = self.client.post(
 			'/api/stock/branch/stocktake-all/',
-			data=json.dumps({'pin': 'TransferPass4182!'}),
+			data=json.dumps({'pin': 'TransferPass4182!', 'reference': 'Monthly count'}),
 			content_type='application/json',
 		)
 
@@ -1844,7 +1872,7 @@ class StockTransferTests(TestCase):
 			with self.subTest(pin='missing' if not pin else 'incorrect'):
 				response = self.client.post(
 					'/api/stock/branch/stocktake-all/',
-					data=json.dumps({'branch': 'BranchA', 'pin': pin}),
+					data=json.dumps({'branch': 'BranchA', 'pin': pin, 'reference': 'Monthly count'}),
 					content_type='application/json',
 				)
 				self.assertEqual(response.status_code, 403)
@@ -1856,7 +1884,7 @@ class StockTransferTests(TestCase):
 		ProductCatalog.objects.create(branch='BranchA', product_id=1103, product_name='Claimed Product', available_quantity=4)
 		queue_response = self.client.post(
 			'/api/stock/branch/stocktake-all/',
-			data=json.dumps({'branch': 'BranchA', 'pin': 'TransferPass4182!'}),
+			data=json.dumps({'branch': 'BranchA', 'pin': 'TransferPass4182!', 'reference': 'Monthly count'}),
 			content_type='application/json',
 		)
 		batch_id = queue_response.json()['batch_id']
@@ -1920,7 +1948,7 @@ class StockTransferTests(TestCase):
 		)
 		self.client.post(
 			'/api/stock/main/adjust/',
-			data=json.dumps({'product_id': 999, 'product_name': 'Test Product', 'quantity': 20, 'branch': 'BranchA'}),
+			data=json.dumps({'product_id': 999, 'product_name': 'Test Product', 'quantity': 20, 'branch': 'BranchA', 'reference': 'Monthly count'}),
 			content_type='application/json',
 		)
 		transfer = StockTransfer.objects.get()
@@ -2350,7 +2378,7 @@ class StockTransferTests(TestCase):
 		)
 		response = self.client.post(
 			'/api/stock/main/adjust/',
-			data=json.dumps({'product_id': 999, 'product_name': 'Test Product', 'quantity': 12, 'branch': 'BranchA'}),
+			data=json.dumps({'product_id': 999, 'product_name': 'Test Product', 'quantity': 12, 'branch': 'BranchA', 'reference': 'Monthly count'}),
 			content_type='application/json',
 		)
 
