@@ -2854,11 +2854,13 @@ class StockTransferTests(TestCase):
 			data=json.dumps({
 				'branch': 'BranchA', 'product_name': 'New Branch Product',
 				'product_id': '12100001', 'product_code': 'NEW-001', 'barcode': '990001', 'initial_quantity': '8', 'selling_price': '4.25', 'tax_rate': '7.50',
+				'cost_price': '3.10',
 			}),
 			content_type='application/json',
 		)
 
 		self.assertEqual(response.status_code, 202)
+		self.assertEqual(response.json()['cost_price'], '3.10')
 		self.assertEqual(set(response.json()['branches']), {'BranchA', 'BranchB', 'Offline Branch'})
 		product_id = response.json()['product_id']
 		self.assertEqual(product_id, 12_100_001)
@@ -2877,6 +2879,7 @@ class StockTransferTests(TestCase):
 		self.assertEqual(poll.json()['pending_product_creations'][0]['product_name'], 'New Branch Product')
 		self.assertEqual(poll.json()['pending_product_creations'][0]['initial_quantity'], '0')
 		self.assertEqual(poll.json()['pending_product_creations'][0]['tax_rate'], '7.50')
+		self.assertEqual(poll.json()['pending_product_creations'][0]['cost_price'], '3.10')
 
 		complete = self.client.post(
 			'/api/products/create/complete/',
@@ -2889,6 +2892,9 @@ class StockTransferTests(TestCase):
 		self.assertTrue(product.branch_confirmed)
 		self.assertEqual(str(product.tax_rate), '7.50')
 		self.assertEqual(str(ProductCatalog.objects.get(branch='MAIN', product_id=2001).tax_rate), '7.50')
+		self.assertEqual(str(ProductCatalog.objects.get(branch='MAIN', product_id=2001).cost_price), '3.10')
+		catalog_entry = next(item for item in self.client.get('/api/products/shared/').json()['products'] if item['product_id'] == 2001)
+		self.assertEqual(catalog_entry['cost_price'], '3.10')
 		visible = self.client.get('/api/products/?branch=BranchA&q=New%20Branch%20Product')
 		self.assertEqual([item['product_id'] for item in visible.json()['products']], [2001])
 		main_products = self.client.get('/api/products/?branch=MAIN&q=New%20Branch%20Product')
@@ -2900,6 +2906,18 @@ class StockTransferTests(TestCase):
 		)
 		self.assertEqual(transfer.status_code, 202)
 		self.assertEqual(MainStockBalance.objects.get(product_id=2001).quantity, 6)
+
+	def test_new_product_needs_a_cost_price_above_zero(self):
+		for cost in (None, '', '0', '0.00', '-1', 'abc'):
+			with self.subTest(cost=cost):
+				body = {'branch': 'BranchA', 'product_name': 'No Cost Product', 'selling_price': '2.00'}
+				if cost is not None:
+					body['cost_price'] = cost
+				response = self.client.post('/api/products/create/', data=json.dumps(body), content_type='application/json')
+				self.assertEqual(response.status_code, 400)
+				if cost != 'abc':
+					self.assertEqual(response.json()['message'], 'Enter a cost price greater than zero.')
+		self.assertFalse(ProductCatalog.objects.filter(product_name='No Cost Product').exists())
 
 	def test_web_rejects_main_as_branch_product_target(self):
 		response = self.client.post(
@@ -2929,7 +2947,7 @@ class StockTransferTests(TestCase):
 		ProductCatalog.objects.create(branch='BranchA', product_id=12100002, product_name='Existing Product')
 		response = self.client.post(
 			'/api/products/create/',
-			data=json.dumps({'branch': 'BranchB', 'product_id': 12100002, 'product_name': 'Duplicate Product', 'selling_price': '1.00'}),
+			data=json.dumps({'branch': 'BranchB', 'product_id': 12100002, 'product_name': 'Duplicate Product', 'selling_price': '1.00', 'cost_price': '0.80'}),
 			content_type='application/json',
 		)
 
