@@ -2925,16 +2925,35 @@ class StockTransferTests(TestCase):
 		self.assertEqual(response.json()['message'], 'Product ID cannot exceed 2147483647.')
 		self.assertFalse(ProductCatalog.objects.filter(product_id=12100000324).exists())
 
-	def test_web_rejects_duplicate_product_id_with_clear_message(self):
+	def test_taken_product_id_moves_to_the_next_free_one(self):
 		ProductCatalog.objects.create(branch='BranchA', product_id=12100002, product_name='Existing Product')
+		ProductDeletionRequest.objects.create(branch='BranchA', product_id=12100003, product_name='Deleted Product')
 		response = self.client.post(
 			'/api/products/create/',
 			data=json.dumps({'branch': 'BranchB', 'product_id': 12100002, 'product_name': 'Duplicate Product', 'selling_price': '1.00'}),
 			content_type='application/json',
 		)
 
-		self.assertEqual(response.status_code, 409)
-		self.assertIn('already queued', response.json()['message'])
+		self.assertEqual(response.status_code, 202)
+		self.assertEqual(response.json()['product_id'], 12100004)
+		self.assertTrue(response.json()['skipped_taken_id'])
+		self.assertEqual(ProductCatalog.objects.get(branch='BranchA', product_id=12100002).product_name, 'Existing Product')
+
+	def test_next_product_id_starts_after_the_last_one_used(self):
+		self.assertEqual(self.client.get('/api/products/next-id/').json(), {'status': 'ok', 'last_product_id': None, 'next_product_id': 12100000})
+		created = self.client.post('/api/products/create/', data=json.dumps({
+			'branch': 'BranchA', 'product_id': 12100050, 'product_name': 'Far Product', 'selling_price': '1.00', 'cost_price': '0.80',
+		}), content_type='application/json').json()
+		self.assertEqual(created['product_id'], 12100050)
+		# Even after the branch moves the product to its own ID, the last one used is kept.
+		ProductCatalog.objects.filter(product_id=12100050).update(product_id=2005)
+		data = self.client.get('/api/products/next-id/').json()
+		self.assertEqual((data['last_product_id'], data['next_product_id']), (12100050, 12100051))
+		auto = self.client.post('/api/products/create/', data=json.dumps({
+			'branch': 'BranchA', 'product_name': 'Auto Product', 'selling_price': '1.00', 'cost_price': '0.80',
+		}), content_type='application/json').json()
+		self.assertEqual(auto['product_id'], 12100051)
+		self.assertFalse(auto['skipped_taken_id'])
 
 	def test_branch_sync_clears_pending_flags_for_all_branches_when_no_branch_filter_is_used(self):
 		ProductCatalog.objects.create(

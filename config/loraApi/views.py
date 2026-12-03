@@ -25,7 +25,7 @@ from django.utils.dateparse import parse_date, parse_datetime, parse_time
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.gzip import gzip_page
 
-from .models import BranchHeartbeat, DeletedProductSighting, DeletionRecord, InvoiceReprintRequest, MainStockBalance, ProductCatalog, ProductDeletionRequest, ProductRename, ProductRenameBranch, RenameIgnoredBranch, SalesReportRequest, SalesReportSchedule, StockMovement, StockTransfer
+from .models import BranchHeartbeat, DeletedProductSighting, DeletionRecord, InvoiceReprintRequest, MainStockBalance, ProductCatalog, ProductDeletionRequest, ProductIdCounter, ProductRename, ProductRenameBranch, RenameIgnoredBranch, SalesReportRequest, SalesReportSchedule, StockMovement, StockTransfer
 from .state_store import sync_users_to_state
 from .branch_restore import MAIN_FALLBACK_SQL, build_restore_script
 
@@ -3500,6 +3500,47 @@ def rename_tracking_branches(request):
     return JsonResponse({'status': 'ok', 'branch': branch, 'action': action, 'removed_branches': removed_rename_branch_rows()})
 
 
+FIRST_WEB_PRODUCT_ID = 12_100_000
+MAX_PRODUCT_ID = 2_147_483_647
+
+
+def product_id_taken(product_id):
+    """An ID already used by a product, a queued product, or a deleted one (still in Quantum)."""
+    return (
+        ProductCatalog.objects.filter(product_id=product_id).exists()
+        or ProductDeletionRequest.objects.filter(product_id=product_id).exists()
+        or DeletedProductSighting.objects.filter(product_id=product_id).exists()
+    )
+
+
+def last_web_product_id():
+    """The highest web Product ID known: the saved last one, or the highest in the catalog."""
+    counter = ProductIdCounter.objects.filter(pk=1).values_list('last_product_id', flat=True).first()
+    highest = ProductCatalog.objects.filter(product_id__gte=FIRST_WEB_PRODUCT_ID).aggregate(max_id=Max('product_id'))['max_id']
+    known = [value for value in (counter, highest) if value is not None and value >= FIRST_WEB_PRODUCT_ID]
+    return max(known) if known else None
+
+
+def next_free_product_id(start):
+    """The first ID from ``start`` upwards that nothing uses yet (None past the SQL limit)."""
+    product_id = max(start, FIRST_WEB_PRODUCT_ID)
+    while product_id <= MAX_PRODUCT_ID:
+        if not product_id_taken(product_id):
+            return product_id
+        product_id += 1
+    return None
+
+
+@login_required(login_url='/login/')
+def next_product_id(request):
+    """The Product ID the Add product form should start from: the one after the last used."""
+    if request.method != 'GET':
+        return JsonResponse({'status': 'error', 'message': 'Use GET method'}, status=405)
+    last_id = last_web_product_id()
+    next_id = next_free_product_id((last_id or FIRST_WEB_PRODUCT_ID - 1) + 1)
+    return JsonResponse({'status': 'ok', 'last_product_id': last_id, 'next_product_id': next_id})
+
+
 @login_required(login_url='/login/')
 @csrf_exempt
 @retry_on_database_lock
@@ -3552,13 +3593,19 @@ def create_branch_product(request):
         return JsonResponse({'status': 'error', 'message': 'No branches are registered to receive this product.'}, status=400)
 
     with transaction.atomic():
+        # Locked so two people adding products at once cannot get the same ID.
+        counter, _ = ProductIdCounter.objects.select_for_update().get_or_create(pk=1)
         if requested_product_id:
-            product_id = requested_product_id
+            start = requested_product_id
         else:
-            maximum_id = ProductCatalog.objects.select_for_update().filter(product_id__gte=12_100_000).aggregate(max_id=Max('product_id'))['max_id']
-            product_id = (maximum_id or 12_099_999) + 1
-        if ProductCatalog.objects.filter(product_id=product_id).exists():
-            return JsonResponse({'status': 'error', 'message': f'Product ID {product_id} is already queued. Enter another unique Product ID.'}, status=409)
+            start = (last_web_product_id() or FIRST_WEB_PRODUCT_ID - 1) + 1
+        # A taken ID is not refused: the product gets the next free one instead.
+        product_id = next_free_product_id(start)
+        if product_id is None:
+            return JsonResponse({'status': 'error', 'message': 'No free Product ID is left below 2147483647.'}, status=409)
+        counter.last_product_id = max(counter.last_product_id, product_id)
+        counter.updated_by = request.user.get_username()
+        counter.save(update_fields=['last_product_id', 'updated_by', 'updated_at'])
         product_code = str(product_id + 1)
         products = ProductCatalog.objects.bulk_create([
             ProductCatalog(
@@ -3582,6 +3629,8 @@ def create_branch_product(request):
         'status': 'accepted',
         'branch': product.branch,
         'product_id': product.product_id,
+        'requested_product_id': requested_product_id or None,
+        'skipped_taken_id': bool(requested_product_id) and product.product_id != requested_product_id,
         'product_name': product.product_name,
         'product_code': product.product_code,
         'barcode': product.barcode,

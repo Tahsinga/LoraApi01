@@ -198,6 +198,13 @@ class ProductCatalog(models.Model):
 		]
 
 
+class ProductIdCounter(models.Model):
+	"""The last Product ID used for a product added on the website (one row, pk=1)."""
+	last_product_id = models.IntegerField(default=12_099_999)
+	updated_by = models.CharField(max_length=255, blank=True, default='')
+	updated_at = models.DateTimeField(auto_now=True)
+
+
 class ProductDeletionRequest(models.Model):
 	STATUS_CHOICES = [('pending', 'Pending'), ('completed', 'Completed'), ('failed', 'Failed'), ('restored', 'Restored')]
 	branch = models.CharField(max_length=255)
