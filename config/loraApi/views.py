@@ -3484,6 +3484,8 @@ def create_branch_product(request):
         initial_quantity = Decimal('0')
         selling_price = Decimal(str(payload.get('selling_price', 0) or 0))
         tax_rate = Decimal(str(payload.get('tax_rate', 0) or 0))
+        cost_value = str(payload.get('cost_price', '') or '').strip()
+        cost_price = Decimal(cost_value).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP) if cost_value else None
     except (TypeError, ValueError, InvalidOperation, json.JSONDecodeError):
         return JsonResponse({'status': 'error', 'message': 'Branch, product name, and a valid price are required.'}, status=400)
 
@@ -3495,6 +3497,9 @@ def create_branch_product(request):
         return JsonResponse({'status': 'error', 'message': 'A product name is required; Main cannot be selected as a branch.'}, status=400)
     if len(product_code) > 50 or len(barcode) > 100 or initial_quantity < 0 or initial_quantity != whole_quantity(initial_quantity) or selling_price < 0 or tax_rate < 0 or tax_rate > 100:
         return JsonResponse({'status': 'error', 'message': 'Product code, barcode, quantity, and price are invalid.'}, status=400)
+
+    if cost_price is None or not cost_price.is_finite() or cost_price <= 0 or cost_price >= Decimal('10000000000000000'):
+        return JsonResponse({'status': 'error', 'message': 'Enter a cost price greater than zero.'}, status=400)
 
     branch_targets = set(ProductCatalog.objects.exclude(branch__iexact='MAIN').exclude(branch='').values_list('branch', flat=True))
     if BRANCH_HEARTBEAT_DB_AVAILABLE:
@@ -3535,6 +3540,10 @@ def create_branch_product(request):
                 pending_stock_quantity=initial_quantity,
                 selling_price=selling_price,
                 tax_rate=tax_rate,
+                cost_price=cost_price,
+                # Kept waiting until the branch POS reports this cost back, so branches whose
+                # POSViewer creates products without a cost still get it from the catalog sync.
+                pending_cost_price=cost_price,
                 branch_confirmed=False,
                 pending_product_creation=True,
             )
@@ -3552,6 +3561,7 @@ def create_branch_product(request):
         'barcode': product.barcode,
         'initial_quantity': str(product.pending_stock_quantity),
         'selling_price': str(product.selling_price),
+        'cost_price': str(product.cost_price),
         'tax_rate': str(product.tax_rate),
         'branches': branches,
     }, status=202)
@@ -3602,6 +3612,7 @@ def complete_branch_product_creation(request):
                     'barcode': product.barcode,
                     'selling_price': product.selling_price,
                     'tax_rate': product.tax_rate,
+                    'cost_price': product.cost_price,
                     'branch_confirmed': True,
                     'pending_product_creation': False,
                 },
@@ -4759,7 +4770,7 @@ def branch_sync(request):
             pending_product_creations = list(ProductCatalog.objects.filter(
                 branch__iexact=branch_name,
                 pending_product_creation=True,
-            ).values('branch', 'product_id', 'product_name', 'product_code', 'barcode', 'pending_stock_quantity', 'selling_price', 'tax_rate'))
+            ).values('branch', 'product_id', 'product_name', 'product_code', 'barcode', 'pending_stock_quantity', 'selling_price', 'tax_rate', 'cost_price'))
 
         pending_query = DeletionRecord.objects.filter(status='pending')
         if branch_name:
@@ -4832,6 +4843,7 @@ def branch_sync(request):
                     'initial_quantity': str(item['pending_stock_quantity'] or 0),
                     'selling_price': str(item['selling_price']),
                     'tax_rate': str(item['tax_rate']),
+                    'cost_price': str(item['cost_price']) if item['cost_price'] is not None else '',
                 }
                 for item in pending_product_creations
             ],

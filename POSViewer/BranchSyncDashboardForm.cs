@@ -2039,6 +2039,17 @@ public sealed class BranchSyncDashboardForm : Form
                 throw new InvalidOperationException($"Invalid opening quantity: {productCreation.initial_quantity}");
             }
 
+            // Cost entered on the website (older servers send none: keep Quantum's default).
+            decimal? costPrice = null;
+            if (!string.IsNullOrWhiteSpace(productCreation.cost_price))
+            {
+                if (!decimal.TryParse(productCreation.cost_price, NumberStyles.Number, CultureInfo.InvariantCulture, out var parsedCost) || parsedCost < 0)
+                {
+                    throw new InvalidOperationException($"Invalid cost price: {productCreation.cost_price}");
+                }
+                costPrice = Math.Round(parsedCost, 2, MidpointRounding.AwayFromZero);
+            }
+
             // A duplicate key means another sync (or another till on this database) added the
             // product between our check and our insert. Try again: the check then finds it and
             // reactivates it instead of inserting it a second time.
@@ -2116,6 +2127,7 @@ public sealed class BranchSyncDashboardForm : Form
                         BarCode = @barcode,
                         SellingPrice = @sellingPrice,
                         TaxRate = @taxRate,
+                        Cost = COALESCE(@costPrice, Cost),
                         IsActive = 1
                     WHERE ProductID = @productId;";
                 using var reactivateCommand = new SqlCommand(reactivateProductSql, connection, transaction)
@@ -2127,6 +2139,7 @@ public sealed class BranchSyncDashboardForm : Form
                 reactivateCommand.Parameters.AddWithValue("@barcode", requestedBarcode);
                 reactivateCommand.Parameters.AddWithValue("@sellingPrice", sellingPrice);
                 reactivateCommand.Parameters.AddWithValue("@taxRate", taxRate);
+                reactivateCommand.Parameters.Add("@costPrice", SqlDbType.Decimal).Value = costPrice.HasValue ? costPrice.Value : DBNull.Value;
                 await reactivateCommand.ExecuteNonQueryAsync();
             }
             else
@@ -2139,7 +2152,8 @@ public sealed class BranchSyncDashboardForm : Form
                     (actualProductId + 1).ToString(CultureInfo.InvariantCulture),
                     requestedBarcode,
                     sellingPrice,
-                    taxRate);
+                    taxRate,
+                    costPrice ?? 0m);
             }
 
             const string insertBalanceSql = @"
@@ -2615,6 +2629,7 @@ public sealed class BranchSyncDashboardForm : Form
         public string? initial_quantity { get; set; }
         public string? selling_price { get; set; }
         public string? tax_rate { get; set; }
+        public string? cost_price { get; set; }
     }
 
     private sealed class BranchProductDeletion
