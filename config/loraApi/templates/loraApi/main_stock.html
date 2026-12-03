@@ -167,6 +167,7 @@
     .product-picker-option small { display:block; margin-top:3px; color:#c7c7c7; font-size:10px; }
     .branch-product-form-wrap { display:none; margin-top:14px; }
     .branch-product-form-wrap.is-open { display:block; }
+    .field-hint { display:block; margin-top:4px; color:var(--muted); font:400 11px Arial,sans-serif; letter-spacing:0; text-transform:none; }
     .branch-product-form-wrap .transfer-form { grid-template-columns:repeat(2,minmax(0,1fr)); }
     .branch-product-form-wrap .transfer-form button { grid-column:1/-1; }
     .branch-price-section { margin-top:0; }
@@ -493,7 +494,7 @@
         <div id="branch-product-form-wrap" class="branch-product-form-wrap">
           <form id="branch-product-form" class="transfer-form">
             <label>Product name<input id="branch-product-name" type="text" maxlength="250" required placeholder="Product name"></label>
-            <label>Product ID<input id="branch-product-id" type="number" min="12100000" max="2147483647" step="1" value="12100000" required></label>
+            <label>Product ID<input id="branch-product-id" type="number" min="12100000" max="2147483647" step="1" required placeholder="Loading next ID..."><small id="branch-product-last-id" class="field-hint"></small></label>
             <label>Product code<input id="branch-product-code" type="text" maxlength="50" value="12100001" readonly></label>
             <label>Barcode<input id="branch-product-barcode" type="text" maxlength="100" placeholder="Optional barcode"></label>
             <label>Opening quantity<input id="branch-product-quantity" type="number" value="0" disabled></label>
@@ -2284,6 +2285,8 @@
       branchProductForm.reset();
       branchProductNotice.className = 'notice';
       branchProductNotice.textContent = '';
+    } else {
+      void loadNextBranchProductId();
     }
   }
   branchProductToggle.addEventListener('click', () => setBranchProductFormState(!branchProductFormWrap.classList.contains('is-open')));
@@ -2293,6 +2296,22 @@
     branchProductId.value = Number.isSafeInteger(nextProductId) ? String(nextProductId) : '';
     branchProductCode.value = Number.isSafeInteger(nextProductId) ? String(nextProductId + 1) : '';
   }
+  // The server remembers the last Product ID used, so the form starts after it, not at 12100000.
+  async function loadNextBranchProductId() {
+    const hint = document.querySelector('#branch-product-last-id');
+    try {
+      const response = await fetch(`/api/products/next-id/?_=${Date.now()}`, {cache:'no-store'});
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok || !data.next_product_id) throw new Error();
+      branchProductId.value = String(data.next_product_id);
+      branchProductCode.value = String(data.next_product_id + 1);
+      hint.textContent = data.last_product_id ? `Last used: ${data.last_product_id}` : 'No product added yet.';
+    } catch {
+      if (!branchProductId.value) setNextBranchProductId(12099999);
+      hint.textContent = 'Could not load the last used ID. A taken ID is skipped automatically.';
+    }
+  }
+  void loadNextBranchProductId();
   setBranchProductFormState(false);
   branchProductForm.addEventListener('submit', async event => {
     event.preventDefault(); branchProductSubmit.disabled = true; branchProductNotice.className = 'notice'; branchProductNotice.textContent = '';
@@ -2304,7 +2323,7 @@
       const data = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(data.message || 'Branch product could not be queued.');
       const branchCount = data.branches?.length ?? 1;
-      branchProductNotice.className = 'notice ok'; branchProductNotice.textContent = `${data.product_name} queued for ${branchCount} branch${branchCount === 1 ? '' : 'es'}. Offline branches will create it on their next sync.`; branchProductForm.reset(); setNextBranchProductId(data.product_id);
+      branchProductNotice.className = 'notice ok'; branchProductNotice.textContent = `${data.skipped_taken_id ? `Product ID ${data.requested_product_id} was taken, so ${data.product_id} was used. ` : ''}${data.product_name} (ID ${data.product_id}) queued for ${branchCount} branch${branchCount === 1 ? '' : 'es'}. Offline branches will create it on their next sync.`; branchProductForm.reset(); setNextBranchProductId(data.product_id); void loadNextBranchProductId();
     } catch (error) { branchProductNotice.className = 'notice error'; branchProductNotice.textContent = error.message; }
     finally { branchProductSubmit.disabled = false; }
   });

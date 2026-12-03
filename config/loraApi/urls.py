@@ -2,7 +2,7 @@ from django.urls import path
 from .views import (
     branch_status, branch_sync, cancel_sale, health_check, main_sync,
     index, favicon, confirm_deletion, cancellation_history_api, request_sales_report, complete_sales_report, request_invoice_reprint, complete_invoice_reprint,
-    adjust_main_stock, stocktake_branch_products, stocktake_branch_product, stocktake_branch_batch, stocktake_branch_reports, repair_stocktake_branch_batch, stocktake_branch_batch_corrections, submit_branch_stock_updates, create_stock_transfer, complete_stock_transfer, pending_stock_transfers, request_branch_price_update, update_product_tax_rate, update_product_cost_price, copy_branch_cost_prices, cost_price_progress, cancel_cost_price_updates, cancel_queue_item, rename_product, product_rename_status, rename_tracking_branches, force_product_rename, complete_branch_price_update, create_branch_product, complete_branch_product_creation, delete_branch_product, complete_branch_product_deletion, product_catalog, deleted_products, restore_deleted_product, branch_restore_branches, branch_restore_script, branch_restore_main_fallback, delete_product_at_remaining_branches, product_catalog_sync_disabled,
+    adjust_main_stock, stocktake_branch_products, stocktake_branch_product, stocktake_branch_batch, stocktake_branch_reports, repair_stocktake_branch_batch, stocktake_branch_batch_corrections, submit_branch_stock_updates, create_stock_transfer, complete_stock_transfer, pending_stock_transfers, request_branch_price_update, update_product_tax_rate, update_product_cost_price, copy_branch_cost_prices, cost_price_progress, cancel_cost_price_updates, cancel_queue_item, rename_product, product_rename_status, rename_tracking_branches, force_product_rename, complete_branch_price_update, create_branch_product, next_product_id, complete_branch_product_creation, delete_branch_product, complete_branch_product_deletion, product_catalog, deleted_products, restore_deleted_product, branch_restore_branches, branch_restore_script, branch_restore_main_fallback, delete_product_at_remaining_branches, product_catalog_sync_disabled,
     product_sync_inbox, shared_product_catalog, publish_product_catalog, publish_branch_stock_snapshot, stock_summary, product_stock_matrix_data, stock_movements, product_movement_history_api, stock_transfer_logs, whatsapp_stock_lookup, movement_adjustment_history_api, stock_transfer_device_logs, stock_movement_device_logs, cancellation_device_logs, record_branch_sales, sales_report_schedules,
 )
 
@@ -44,6 +44,7 @@ urlpatterns = [
     path('products/renames/force/', force_product_rename, name='force_product_rename'),
     path('stock/prices/complete/', complete_branch_price_update, name='complete_branch_price_update'),
     path('products/create/', create_branch_product, name='create_branch_product'),
+    path('products/next-id/', next_product_id, name='next_product_id'),
     path('products/create/complete/', complete_branch_product_creation, name='complete_branch_product_creation'),
     path('products/delete/', delete_branch_product, name='delete_branch_product'),
     path('products/delete/complete/', complete_branch_product_deletion, name='complete_branch_product_deletion'),
