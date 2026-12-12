@@ -213,6 +213,7 @@
       if (!group.branches.has(key)) group.branches.set(key, row);
       if (row.deleted_by && row.deleted_by !== 'auto-sync') group.deleted_by = row.deleted_by; // first person who deleted it
       group.deleted_at = row.deleted_at;
+      if (row.first_deleted_by !== undefined) { group.deleted_by = row.first_deleted_by; group.deleted_at = row.first_deleted_at; }
     }
     return [...groups.values()].map(group => {
       const branches = [...group.branches.values()].sort((a, b) => String(a.branch).localeCompare(String(b.branch)));

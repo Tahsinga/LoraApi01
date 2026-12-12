@@ -352,6 +352,16 @@ class ProductDeletionTests(TestCase):
 		self.assertEqual(len({item['product_id'] for item in products}), 60)
 		self.assertEqual(len(products), 720)
 
+	def test_deleted_products_api_sends_one_row_per_branch(self):
+		ProductDeletionRequest.objects.create(branch='BranchA', product_id=8001, product_name='Retry Product', requested_by='admin', status='completed')
+		for _ in range(5):
+			ProductDeletionRequest.objects.create(branch='BranchA', product_id=8001, product_name='Retry Product', requested_by='auto-sync', status='failed')
+		ProductDeletionRequest.objects.create(branch='BranchA', product_id=8001, product_name='Retry Product', requested_by='auto-sync', status='pending')
+		products = self.client.get('/api/products/deleted/').json()['products']
+		self.assertEqual(len(products), 1)
+		self.assertEqual(products[0]['status'], 'pending')
+		self.assertEqual(products[0]['first_deleted_by'], 'admin')
+
 	def test_deleted_product_is_hidden_globally_while_its_movements_remain(self):
 		deletion = ProductDeletionRequest.objects.create(
 			branch='BranchA', product_id=3001, product_name='Branch Product',

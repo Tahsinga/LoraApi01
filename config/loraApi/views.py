@@ -3977,9 +3977,23 @@ def deleted_products(request):
             restore_status_by_product[product_id] = 'waiting'
         else:
             restore_status_by_product[product_id] = 'not_restored'
+    # The page only uses the latest request per branch, plus who first deleted
+    # the product and when. Auto-sync retries add many older rows per branch, so
+    # send one row per branch and product to keep the response small.
+    first_deleted = {}
+    for product_id, product_deletions in deletions_by_product.items():
+        people = [item.requested_by for item in product_deletions if item.requested_by and item.requested_by != AUTO_DELETE_USER]
+        first_deleted[product_id] = (people[-1] if people else product_deletions[-1].requested_by, product_deletions[-1].updated_at.isoformat())
     products = []
+    seen = set()
     for item in deletions:
+        key = (item.branch.casefold(), item.product_id)
+        if key in seen:
+            continue
+        seen.add(key)
         products.append({
+            'first_deleted_by': first_deleted[item.product_id][0],
+            'first_deleted_at': first_deleted[item.product_id][1],
             'branch': item.branch,
             'product_id': item.product_id,
             'product_name': item.product_name,
