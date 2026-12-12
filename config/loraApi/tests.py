@@ -343,6 +343,15 @@ class ProductDeletionTests(TestCase):
 		self.assertContains(page, 'Movements')
 		self.assertContains(page, 'Restore everywhere')
 
+	def test_deleted_products_api_returns_every_deleted_product(self):
+		ProductDeletionRequest.objects.bulk_create([
+			ProductDeletionRequest(branch=f'Branch{branch}', product_id=9000 + product, product_name=f'Product {product}', status='completed')
+			for product in range(60) for branch in range(12)
+		])
+		products = self.client.get('/api/products/deleted/').json()['products']
+		self.assertEqual(len({item['product_id'] for item in products}), 60)
+		self.assertEqual(len(products), 720)
+
 	def test_deleted_product_is_hidden_globally_while_its_movements_remain(self):
 		deletion = ProductDeletionRequest.objects.create(
 			branch='BranchA', product_id=3001, product_name='Branch Product',

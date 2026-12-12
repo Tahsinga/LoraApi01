@@ -3952,18 +3952,20 @@ def deleted_products(request):
 
     ignored = ignored_rename_branches()
     deletions = [
-        item for item in ProductDeletionRequest.objects.order_by('-updated_at')[:500]
+        item for item in ProductDeletionRequest.objects.order_by('-updated_at', '-pk')
         if item.branch.casefold() not in ignored
     ]
+    deletions_by_product = {}
+    for item in deletions:
+        deletions_by_product.setdefault(item.product_id, []).append(item)
     branch_products = {}
     for product in ProductCatalog.objects.filter(
-        product_id__in={item.product_id for item in deletions},
+        product_id__in=list(deletions_by_product),
     ).exclude(branch__iexact='MAIN'):
         if product.branch.casefold() not in ignored:
             branch_products.setdefault(product.product_id, []).append(product)
     restore_status_by_product = {}
-    for product_id in {item.product_id for item in deletions}:
-        product_deletions = [item for item in deletions if item.product_id == product_id]
+    for product_id, product_deletions in deletions_by_product.items():
         branch_catalogs = branch_products.get(product_id, [])
         if any(product.pending_product_creation for product in branch_catalogs):
             restore_status_by_product[product_id] = 'queued'
