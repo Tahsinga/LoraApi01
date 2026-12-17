@@ -329,7 +329,7 @@ public static class ReceiptPrinter
             var cashierColumn = table.Columns.IndexOf("Cashier");
             var paymentMethodColumn = table.Columns.IndexOf("PaymentMethod");
             var currencyColumn = table.Columns.IndexOf("Currency");
-            var rateColumn = table.Columns.IndexOf("Rate");
+            var returnColumn = table.Columns.IndexOf("IsReturn");
             var totalColumn = table.Columns.IndexOf("Total");
             var taxTotalColumn = table.Columns.IndexOf("TaxTotal");
             var invoiceColumn = table.Columns.IndexOf("InvoiceNumber");
@@ -351,9 +351,32 @@ public static class ReceiptPrinter
                 cashierMethods.Add(paymentKey);
             }
 
+            // Amounts from [Movement] are already in USD, also for ZIG and EcoCash sales, so they
+            // are never divided by the rate here.
+            var cancelledInvoices = new SortedDictionary<string, (string Cashier, decimal Total)>(StringComparer.Ordinal);
+            var netByInvoice = new Dictionary<string, decimal>(StringComparer.Ordinal);
+            if (invoiceColumn >= 0 && totalColumn >= 0)
+            {
+                foreach (DataRow tableRow in table.Rows)
+                {
+                    var invoiceNumber = tableRow[invoiceColumn]?.ToString() ?? string.Empty;
+                    if (string.IsNullOrWhiteSpace(invoiceNumber) || tableRow[totalColumn] is not decimal amount)
+                    {
+                        continue;
+                    }
+
+                    netByInvoice[invoiceNumber] = netByInvoice.GetValueOrDefault(invoiceNumber) + amount;
+                    if (returnColumn >= 0 && Convert.ToInt32(tableRow[returnColumn]) == 1)
+                    {
+                        var rowCashier = cashierColumn >= 0 ? tableRow[cashierColumn]?.ToString() ?? "Unknown" : "Unknown";
+                        cancelledInvoices[invoiceNumber] = (rowCashier, cancelledInvoices.GetValueOrDefault(invoiceNumber).Total - amount);
+                    }
+                }
+            }
+
             var cashierPaymentLineCount = cashierPaymentMethods.Values.Sum(methods => methods.Count);
             var pageHeight = Math.Clamp(
-                400 + cashierPaymentMethods.Count * 74 + cashierPaymentLineCount * 16 + reportPaymentMethods.Count * 32,
+                400 + cashierPaymentMethods.Count * 92 + (cancelledInvoices.Count == 0 ? 0 : 60 + cancelledInvoices.Count * 16) + cashierPaymentLineCount * 16 + reportPaymentMethods.Count * 32,
                 700,
                 3200);
             document.DefaultPageSettings.PaperSize = new PaperSize("Sales Report", 315, pageHeight);
@@ -380,13 +403,8 @@ public static class ReceiptPrinter
                 var totalsByPaymentMethod = new Dictionary<string, decimal>(StringComparer.Ordinal);
                 var taxesByPaymentMethod = new Dictionary<string, decimal>(StringComparer.Ordinal);
                 var totalsByCashier = new Dictionary<string, Dictionary<string, decimal>>(StringComparer.Ordinal);
-                var totalsByCashierCurrency = new Dictionary<string, Dictionary<string, decimal>>(StringComparer.Ordinal);
-                var totalsByCashierUsd = new Dictionary<string, decimal>(StringComparer.Ordinal);
-                var salesByCurrency = new Dictionary<string, decimal>(StringComparer.Ordinal);
-                var taxesByCurrency = new Dictionary<string, decimal>(StringComparer.Ordinal);
                 var allInvoices = new HashSet<string>(StringComparer.Ordinal);
                 var totalReceiptCount = 0L;
-                decimal totalUsdTax = 0m;
                 if (invoiceColumn >= 0)
                 {
                     foreach (DataRow tableRow in table.Rows)
@@ -402,6 +420,12 @@ public static class ReceiptPrinter
                         {
                             cashierInvoices = new HashSet<string>(StringComparer.Ordinal);
                             invoicesByCashier[rowCashier] = cashierInvoices;
+                        }
+
+                        // A fully cancelled invoice is listed under CANCELLED, not counted as a receipt.
+                        if (cancelledInvoices.ContainsKey(invoiceNumber) && netByInvoice.GetValueOrDefault(invoiceNumber) == 0m)
+                        {
+                            continue;
                         }
 
                         cashierInvoices.Add(invoiceNumber);
@@ -421,12 +445,8 @@ public static class ReceiptPrinter
                     var currency = currencyColumn >= 0 ? tableRow[currencyColumn]?.ToString() ?? "UNKNOWN" : "UNKNOWN";
                     var currencyCode = string.IsNullOrWhiteSpace(currency) ? "UNKNOWN" : currency.Trim().ToUpperInvariant();
                     var paymentKey = $"{paymentMethod} ({currencyCode})";
-                    var rate = rateColumn >= 0 && decimal.TryParse(tableRow[rateColumn]?.ToString(), out var parsedRate) && parsedRate > 0m
-                        ? parsedRate
-                        : 1m;
                     if (totalColumn >= 0 && decimal.TryParse(tableRow[totalColumn]?.ToString(), out var rowTotal))
                     {
-                        salesByCurrency[currencyCode] = salesByCurrency.GetValueOrDefault(currencyCode) + rowTotal;
                         totalsByPaymentMethod[paymentKey] = totalsByPaymentMethod.GetValueOrDefault(paymentKey) + rowTotal;
                         if (!totalsByCashier.TryGetValue(rowCashier, out var cashierTotals))
                         {
@@ -435,28 +455,17 @@ public static class ReceiptPrinter
                         }
 
                         cashierTotals[paymentKey] = cashierTotals.GetValueOrDefault(paymentKey) + rowTotal;
-                        if (!totalsByCashierCurrency.TryGetValue(rowCashier, out var cashierCurrencyTotals))
-                        {
-                            cashierCurrencyTotals = new Dictionary<string, decimal>(StringComparer.Ordinal);
-                            totalsByCashierCurrency[rowCashier] = cashierCurrencyTotals;
-                        }
-
-                        cashierCurrencyTotals[currencyCode] = cashierCurrencyTotals.GetValueOrDefault(currencyCode) + rowTotal;
-                        totalsByCashierUsd[rowCashier] = totalsByCashierUsd.GetValueOrDefault(rowCashier)
-                            + ConvertToUsd(rowTotal, currencyCode, rate);
                     }
 
                     if (taxTotalColumn >= 0 && decimal.TryParse(tableRow[taxTotalColumn]?.ToString(), out var rowTax))
                     {
-                        totalUsdTax += ConvertToUsd(rowTax, currencyCode, rate);
-                        taxesByCurrency[currencyCode] = taxesByCurrency.GetValueOrDefault(currencyCode) + rowTax;
                         taxesByPaymentMethod[paymentKey] = taxesByPaymentMethod.GetValueOrDefault(paymentKey) + rowTax;
                     }
                 }
 
                 eventArgs.Graphics.DrawLine(Pens.Black, bounds.Left, y, bounds.Right, y);
                 y += 10;
-                eventArgs.Graphics.DrawString("CASHIER PAYMENT TOTALS", boldFont, Brushes.Black, bounds.Left, y);
+                eventArgs.Graphics.DrawString("CASHIER PAYMENT TOTALS (USD)", boldFont, Brushes.Black, bounds.Left, y);
                 y += 20;
                 foreach (var cashierTotal in receiptCountsByCashier.OrderBy(entry => entry.Key))
                 {
@@ -471,6 +480,9 @@ public static class ReceiptPrinter
                             eventArgs.Graphics.DrawString($"{cashierPayment.Key}: {cashierPayment.Value:0.00}", bodyFont, Brushes.Black, bounds.Left + 10, y);
                             y += 16;
                         }
+
+                        eventArgs.Graphics.DrawString($"TOTAL USD: {cashierPayments.Values.Sum():0.00}", boldFont, Brushes.Black, bounds.Left + 10, y);
+                        y += 18;
                     }
                 }
 
@@ -478,7 +490,7 @@ public static class ReceiptPrinter
                 y += 10;
                 eventArgs.Graphics.DrawString("REPORT SUMMARY", boldFont, Brushes.Black, bounds.Left, y);
                 y += 20;
-                eventArgs.Graphics.DrawString("ALL USERS TOTALS BY PAYMENT METHOD", boldFont, Brushes.Black, bounds.Left, y);
+                eventArgs.Graphics.DrawString("ALL USERS BY PAYMENT METHOD (USD)", boldFont, Brushes.Black, bounds.Left, y);
                 y += 20;
                 foreach (var paymentTotal in totalsByPaymentMethod.OrderBy(entry => entry.Key))
                 {
@@ -504,6 +516,17 @@ public static class ReceiptPrinter
                     y += 18;
                 }
                 y += 6;
+                if (cancelledInvoices.Count > 0)
+                {
+                    eventArgs.Graphics.DrawString("CANCELLED - NOT IN TOTALS (USD)", boldFont, Brushes.Black, bounds.Left, y);
+                    y += 18;
+                    foreach (var cancelled in cancelledInvoices)
+                    {
+                        eventArgs.Graphics.DrawString($"{cancelled.Key} {cancelled.Value.Cashier}: {cancelled.Value.Total:0.00}", bodyFont, Brushes.Black, bounds.Left + 10, y);
+                        y += 16;
+                    }
+                    y += 6;
+                }
                 eventArgs.Graphics.DrawLine(Pens.Black, bounds.Left, y, bounds.Right, y);
                 eventArgs.HasMorePages = false;
             };
@@ -516,13 +539,6 @@ public static class ReceiptPrinter
             error = ex.Message;
             return false;
         }
-    }
-
-    private static decimal ConvertToUsd(decimal amount, string currency, decimal rate)
-    {
-        return string.Equals(currency, "USD", StringComparison.OrdinalIgnoreCase)
-            ? amount
-            : rate > 0m ? amount / rate : amount;
     }
 
     public static bool TryPrint(
