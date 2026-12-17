@@ -2187,7 +2187,8 @@
       if (!reference) throw new Error('Enter a reference: why this stock take is being done.');
       mainStockQueue.push({ product_id: productId, product_name: productName, quantity, branch: selectedBranch.value, reference });
       mainStockForm.reset();
-      referenceInput.value = reference;
+      ['#main-stock-search', '#main-stock-product', '#main-stock-name', '#main-stock-quantity', '#main-stock-reference'].forEach(selector => { document.querySelector(selector).value = ''; });
+      closePickerOptions(document.querySelector('#main-stock-product-options'));
       renderMainStockQueue();
       mainStockNotice.className = 'notice ok';
       mainStockNotice.textContent = `${mainStockQueue.length} stock take${mainStockQueue.length === 1 ? '' : 's'} queued.`;
