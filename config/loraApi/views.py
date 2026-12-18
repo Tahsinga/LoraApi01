@@ -4565,22 +4565,19 @@ def shared_product_catalog(request):
     full_snapshot = since is None
     isolated = isolated_product_branches()
     requesting_branch = str(request.GET.get('branch', '')).strip().lower()
-    if requesting_branch and requesting_branch in isolated:
-        # This branch keeps its own products: it gets nothing from the others.
-        return JsonResponse({
-            'status': 'ok',
-            'changed': False,
-            'full': full_snapshot,
-            'server_time': server_time.isoformat(),
-            'products': [],
-        })
     products = ProductCatalog.objects.filter(branch_confirmed=True).exclude(
         product_id__in=deleted_product_id_subquery(),
-    ).exclude(
-        product_id__in=BranchProductRemoval.objects.order_by().values('product_id'),
     )
-    for isolated_branch in isolated:
-        products = products.exclude(branch__iexact=isolated_branch)
+    if requesting_branch and requesting_branch in isolated:
+        # A branch that keeps its own products gets only those, so website changes
+        # to them (tax rate, name, cost) still reach it, but nothing from other branches.
+        products = products.filter(branch__iexact=requesting_branch)
+    else:
+        products = products.exclude(
+            product_id__in=BranchProductRemoval.objects.order_by().values('product_id'),
+        )
+        for isolated_branch in isolated:
+            products = products.exclude(branch__iexact=isolated_branch)
     products = products.order_by(
         Case(When(branch__iexact='MAIN', then=0), default=1, output_field=IntegerField()),
         'product_id',

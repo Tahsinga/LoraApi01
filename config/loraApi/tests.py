@@ -4093,8 +4093,21 @@ class BranchProductSharingTests(TestCase):
 		self.assertEqual(self.shared(), [10, 20, 30])
 		ProductCatalog.objects.exclude(branch='GWERU').filter(product_id__in=[20, 30]).delete()
 		self.assertEqual(self.shared(), [10])
-		self.assertEqual(self.shared('/api/products/shared/?branch=GWERU'), [])
+		self.assertEqual(self.shared('/api/products/shared/?branch=GWERU'), [10, 20, 30])
 		self.assertEqual(self.shared('/api/products/shared/?branch=COMPLEX'), [10])
+		ProductCatalog.objects.create(branch='COMPLEX', product_id=40, product_name='Complex Only')
+		self.assertEqual(self.shared('/api/products/shared/?branch=GWERU'), [10, 20, 30])
+
+	def test_non_sharing_branch_still_gets_tax_rate_changes_for_its_own_products(self):
+		self.set_sharing('GWERU', False)
+		self.take_back('remove', self.password)
+		response = self.client.post('/api/products/tax-rate/', data=json.dumps({
+			'branch': 'GWERU', 'product_id': 20, 'tax_rate': '15.5',
+		}), content_type='application/json')
+		self.assertEqual(response.status_code, 200)
+		products = {item['product_id']: item for item in self.client.get('/api/products/shared/?branch=GWERU').json()['products']}
+		self.assertEqual(products[20]['tax_rate'], '15.50')
+		self.assertNotIn(20, self.shared('/api/products/shared/?branch=COMPLEX'))
 
 	def test_preview_picks_only_gweru_products_without_stock_elsewhere(self):
 		data = self.take_back('preview').json()
