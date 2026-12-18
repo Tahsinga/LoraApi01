@@ -718,22 +718,42 @@ public sealed class BranchSyncDashboardForm : Form
         decimal taxRate,
         decimal costPrice = 0m)
     {
-        const string insertProductSql = @"
-            INSERT INTO [dbo].[Products](
-                ProductID, CatID, ProductDesc, Cost, SellingPrice, SellingPriceWholesale, WholesaleQTY,
-                UnitsPerPack, ReorderLevel, DoneBy, DoneWhen, ProductCode, BarCode, Uploaded,
-                TaxRate, Imported, UOM, BinLocation, IsActive, ProductDesc2, coid, SpecialPrice,
-                ProductExpires, DifferentPricesPerBranch, IsIngridientOnly, PharmacyIsPrescription,
-                IsUnlimitedStockItem, IsVoucher, isfavourite, isweighed, approval_audit, iseditable,
-                RecordSerialNumber
-            )
+        // Older Quantum databases lack some newer columns (e.g. iseditable), so only
+        // insert the columns this branch's Products table actually has.
+        var productColumnValues = new (string Column, string Value)[]
+        {
+            ("ProductID", "@productId"), ("CatID", "1"), ("ProductDesc", "@productName"), ("Cost", "@costPrice"),
+            ("SellingPrice", "@sellingPrice"), ("SellingPriceWholesale", "0"), ("WholesaleQTY", "0"),
+            ("UnitsPerPack", "0"), ("ReorderLevel", "0"), ("DoneBy", "@doneBy"),
+            ("DoneWhen", "CONVERT(varchar(50), GETDATE(), 112)"), ("ProductCode", "@productCode"),
+            ("BarCode", "@barcode"), ("Uploaded", "1"), ("TaxRate", "@taxRate"), ("Imported", "0"),
+            ("UOM", "'EA'"), ("BinLocation", "'0'"), ("IsActive", "1"), ("ProductDesc2", "''"),
+            ("coid", "@coid"), ("SpecialPrice", "NULL"), ("ProductExpires", "0"),
+            ("DifferentPricesPerBranch", "0"), ("IsIngridientOnly", "0"), ("PharmacyIsPrescription", "0"),
+            ("IsUnlimitedStockItem", "0"), ("IsVoucher", "0"), ("isfavourite", "0"), ("isweighed", "0"),
+            ("approval_audit", "0"), ("iseditable", "0"), ("RecordSerialNumber", "0"),
+        };
+        var existingColumns = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        using (var columnsCommand = new SqlCommand(
+            "SELECT name FROM sys.columns WHERE object_id = OBJECT_ID(N'[dbo].[Products]');",
+            connection,
+            transaction)
+        {
+            CommandTimeout = BranchSqlCommandTimeoutSeconds
+        })
+        using (var columnsReader = await columnsCommand.ExecuteReaderAsync())
+        {
+            while (await columnsReader.ReadAsync())
+            {
+                existingColumns.Add(columnsReader.GetString(0));
+            }
+        }
+
+        var insertColumns = productColumnValues.Where(pair => existingColumns.Contains(pair.Column)).ToArray();
+        var insertProductSql = $@"
+            INSERT INTO [dbo].[Products]({string.Join(", ", insertColumns.Select(pair => $"[{pair.Column}]"))})
             OUTPUT INSERTED.ProductID
-            VALUES (
-                @productId, 1, @productName, @costPrice, @sellingPrice, 0, 0,
-                0, 0, @doneBy, CONVERT(varchar(50), GETDATE(), 112), @productCode, @barcode, 1,
-                @taxRate, 0, 'EA', '0', 1, '', @coid, NULL,
-                0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
-            );";
+            VALUES ({string.Join(", ", insertColumns.Select(pair => pair.Value))});";
 
         using (var identityOnCommand = new SqlCommand("SET IDENTITY_INSERT [dbo].[Products] ON;", connection, transaction)
         {

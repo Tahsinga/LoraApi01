@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Lora | Branch settings</title>
+  <style>
+    :root { --ink:#182326; --muted:#6d7b7d; --line:#dbe3df; --paper:#f5f7f4; --white:#fff; --teal:#087f78; --teal-dark:#075d5a; --coral:#d95f4d; }
+    * { box-sizing:border-box; }
+    body { margin:0; color:var(--ink); background:var(--paper); font-family:Georgia,'Times New Roman',serif; }
+    .shell { min-height:100vh; background:radial-gradient(circle at 90% 0,#dceee7 0,transparent 34%),linear-gradient(135deg,#f8faf7 0,#edf3ef 100%); }
+    header, main { max-width:1000px; margin:auto; padding-left:28px; padding-right:28px; }
+    header { display:flex; justify-content:space-between; align-items:end; gap:24px; padding-top:40px; padding-bottom:28px; }
+    .eyebrow { margin:0 0 8px; color:var(--teal); font:700 12px/1.2 Arial,sans-serif; text-transform:uppercase; }
+    h1 { margin:0; font-size:42px; line-height:1; font-weight:500; }
+    h2 { margin:0 0 6px; font-size:22px; font-weight:500; }
+    .nav { display:flex; align-items:center; gap:16px; flex-wrap:wrap; justify-content:flex-end; }
+    .nav a, .logout-button { color:var(--teal-dark); font:700 12px Arial,sans-serif; text-decoration:none; text-transform:uppercase; }
+    .nav a:hover, .logout-button:hover { color:var(--coral); }
+    .logout-form { display:inline; margin:0; }
+    .logout-button { padding:0; background:none; border:0; cursor:pointer; }
+    main { padding-bottom:48px; }
+    .sub { margin:0 0 18px; color:var(--muted); font:14px/1.5 Arial,sans-serif; }
+    .toolbar { display:flex; gap:12px; align-items:center; margin-bottom:12px; }
+    .toolbar input { flex:1; height:44px; padding:10px 12px; color:var(--ink); background:#fbfcfa; border:1px solid #cbd7d2; border-radius:3px; font:15px Georgia,serif; }
+    .toolbar input:focus { border-color:var(--teal); outline:2px solid #d9efeb; }
+    .status { min-height:20px; color:var(--muted); font:13px Arial,sans-serif; }
+    .table-wrap { overflow:auto; background:var(--white); border:1px solid var(--line); border-radius:5px; }
+    table { width:100%; border-collapse:collapse; }
+    th { padding:12px 16px; color:var(--muted); border-bottom:1px solid var(--line); text-align:left; font:700 10px Arial,sans-serif; text-transform:uppercase; }
+    td { padding:12px 16px; border-bottom:1px solid var(--line); font:14px Arial,sans-serif; vertical-align:middle; }
+    tr:last-child td { border-bottom:0; }
+    tr.hidden-branch td.branch-name { color:var(--muted); }
+    .branch-name { font:16px Georgia,serif; }
+    .pill { display:inline-block; padding:4px 8px; border-radius:4px; font:700 10px Arial,sans-serif; text-transform:uppercase; }
+    .pill.online { background:#e3f3e9; color:#17633f; }
+    .pill.offline { background:#eef2ef; color:#53605e; }
+    .switch { display:inline-flex; align-items:center; gap:10px; cursor:pointer; font:700 11px Arial,sans-serif; text-transform:uppercase; color:#435153; }
+    .switch input { width:18px; height:18px; accent-color:var(--teal); cursor:pointer; }
+    .empty { padding:22px; color:var(--muted); font:14px Arial,sans-serif; }
+    @media (max-width:700px) {
+      header { display:block; padding:26px 16px 22px; }
+      .nav { justify-content:flex-start; margin-top:18px; }
+      h1 { font-size:36px; }
+      main { padding:0 14px 32px; }
+    }
+  </style>
+</head>
+<body>
+<div class="shell">
+  <header>
+    <div><p class="eyebrow">Lora operations</p><h1>Branch settings</h1></div>
+    <nav class="nav"><a href="/stock/">Main stock</a><a href="/stock/movements/history/">Product movements</a><a href="/">Sale control</a><form method="post" action="/logout/" class="logout-form">{% csrf_token %}<button type="submit" class="logout-button">Sign out</button></form></nav>
+  </header>
+  <main>
+    <h2>Show on main stock</h2>
+    <p class="sub">Untick a branch to hide it from the Main stock branch lists. Hidden branches keep syncing, so you can tick them again at any time.</p>
+    <div class="toolbar">
+      <input id="branch-filter" type="search" placeholder="Filter branches" autocomplete="off" aria-label="Filter branches">
+      <span id="settings-status" class="status" role="status">Loading branches...</span>
+    </div>
+    <div id="branch-table" class="table-wrap"><p class="empty">Loading...</p></div>
+  </main>
+</div>
+<script>
+  const csrfToken = document.querySelector('[name=csrfmiddlewaretoken]').value;
+  const table = document.querySelector('#branch-table');
+  const statusLabel = document.querySelector('#settings-status');
+  const filterInput = document.querySelector('#branch-filter');
+  let branches = [];
+
+  function escapeHtml(value) {
+    return String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
+  }
+
+  function render() {
+    const query = filterInput.value.trim().toLowerCase();
+    const rows = branches.filter(branch => branch.name.toLowerCase().includes(query));
+    const shown = branches.filter(branch => branch.show_in_main_stock).length;
+    statusLabel.textContent = `${shown} of ${branches.length} branch(es) shown on main stock.`;
+    if (!rows.length) {
+      table.innerHTML = `<p class="empty">${branches.length ? 'No branches match your filter.' : 'No branches have connected yet.'}</p>`;
+      return;
+    }
+    table.innerHTML = `<table><thead><tr><th>Branch</th><th>Connection</th><th>Main stock</th></tr></thead><tbody>${rows.map(branch => `
+      <tr class="${branch.show_in_main_stock ? '' : 'hidden-branch'}">
+        <td class="branch-name">${escapeHtml(branch.name)}</td>
+        <td><span class="pill ${branch.online ? 'online' : 'offline'}">${branch.online ? 'Online' : 'Offline'}</span></td>
+        <td><label class="switch"><input type="checkbox" data-branch="${escapeHtml(branch.name)}" ${branch.show_in_main_stock ? 'checked' : ''}>${branch.show_in_main_stock ? 'Shown' : 'Hidden'}</label></td>
+      </tr>`).join('')}</tbody></table>`;
+  }
+
+  async function load() {
+    try {
+      const response = await fetch(`/api/branches/settings/?_=${Date.now()}`, { cache: 'no-store' });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.message || 'Could not load branches.');
+      branches = data.branches || [];
+      render();
+    } catch (error) {
+      statusLabel.textContent = error.message;
+      table.innerHTML = '<p class="empty">Branches unavailable.</p>';
+    }
+  }
+
+  table.addEventListener('change', async event => {
+    const checkbox = event.target.closest('input[data-branch]');
+    if (!checkbox) return;
+    const name = checkbox.dataset.branch;
+    const show = checkbox.checked;
+    checkbox.disabled = true;
+    statusLabel.textContent = `Saving ${name}...`;
+    try {
+      const response = await fetch('/api/branches/settings/', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-CSRFToken': csrfToken },
+        body: JSON.stringify({ branch: name, show_in_main_stock: show }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.message || 'Save failed.');
+      const branch = branches.find(item => item.name === name);
+      if (branch) branch.show_in_main_stock = data.show_in_main_stock;
+      render();
+      statusLabel.textContent = `${name} is now ${show ? 'shown on' : 'hidden from'} main stock.`;
+    } catch (error) {
+      checkbox.checked = !show;
+      checkbox.disabled = false;
+      statusLabel.textContent = `Could not save ${name}: ${error.message}`;
+    }
+  });
+
+  filterInput.addEventListener('input', render);
+  load();
+  setInterval(load, 30000);
+</script>
+</body>
+</html>

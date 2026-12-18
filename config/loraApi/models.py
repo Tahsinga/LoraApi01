@@ -309,3 +309,13 @@ class BranchHeartbeat(models.Model):
 		indexes = [
 			models.Index(fields=['last_seen']),
 		]
+
+
+class BranchVisibility(models.Model):
+	"""Per-branch display settings. Branches without a row are shown by default."""
+	branch = models.CharField(max_length=255, unique=True)
+	show_in_main_stock = models.BooleanField(default=True)
+	updated_at = models.DateTimeField(auto_now=True)
+
+	class Meta:
+		ordering = ['branch']

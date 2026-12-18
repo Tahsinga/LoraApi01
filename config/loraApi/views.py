@@ -25,7 +25,7 @@ from django.utils.dateparse import parse_date, parse_datetime, parse_time
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.gzip import gzip_page
 
-from .models import BranchHeartbeat, DeletedProductSighting, DeletionRecord, InvoiceReprintRequest, MainStockBalance, ProductCatalog, ProductDeletionRequest, ProductIdCounter, ProductRename, ProductRenameBranch, RenameIgnoredBranch, SalesReportRequest, SalesReportSchedule, StockMovement, StockTransfer
+from .models import BranchHeartbeat, BranchVisibility, DeletedProductSighting, DeletionRecord, InvoiceReprintRequest, MainStockBalance, ProductCatalog, ProductDeletionRequest, ProductIdCounter, ProductRename, ProductRenameBranch, RenameIgnoredBranch, SalesReportRequest, SalesReportSchedule, StockMovement, StockTransfer
 from .state_store import sync_users_to_state
 from .branch_restore import MAIN_FALLBACK_SQL, build_restore_script
 
@@ -654,6 +654,94 @@ def branch_restore_main_fallback(request):
     response = HttpResponse(MAIN_FALLBACK_SQL.read_text(encoding='utf-8'), content_type='application/sql; charset=utf-8')
     response['Content-Disposition'] = 'attachment; filename="restore_branch_from_main.sql"'
     return response
+
+
+def hidden_main_stock_branches():
+    """Lower-cased names of branches the admin chose to hide from the main stock page."""
+    try:
+        return {
+            name.strip().lower()
+            for name in BranchVisibility.objects.filter(show_in_main_stock=False).values_list('branch', flat=True)
+        }
+    except (OperationalError, ProgrammingError):
+        return set()
+
+
+def known_branch_names():
+    """Every branch the system has seen: heartbeats, catalog rows and saved settings."""
+    names = {}
+    sources = [
+        BranchHeartbeat.objects.values_list('branch', flat=True),
+        ProductCatalog.objects.exclude(branch='').values_list('branch', flat=True).distinct(),
+        BranchVisibility.objects.values_list('branch', flat=True),
+    ]
+    for source in sources:
+        try:
+            for name in source:
+                cleaned = str(name or '').strip()
+                if cleaned:
+                    names.setdefault(cleaned.lower(), cleaned)
+        except (OperationalError, ProgrammingError):
+            continue
+    for branch in CONNECTED_BRANCHES.values():
+        cleaned = str(branch.get('name') or '').strip()
+        if cleaned:
+            names.setdefault(cleaned.lower(), cleaned)
+    return sorted(names.values(), key=str.lower)
+
+
+@login_required(login_url='/login/')
+def branch_settings_page(request):
+    """Let staff choose which branches appear on the main stock page."""
+    response = render(request, 'loraApi/branch_settings.html')
+    response['Cache-Control'] = 'no-store, no-cache, must-revalidate, max-age=0'
+    return response
+
+
+@login_required(login_url='/login/')
+def branch_settings_api(request):
+    if request.method == 'GET':
+        hidden = hidden_main_stock_branches()
+        online_before = timezone.now() - timedelta(seconds=BRANCH_ONLINE_SECONDS)
+        try:
+            online = {
+                name.strip().lower()
+                for name in BranchHeartbeat.objects.filter(last_seen__gt=online_before).values_list('branch', flat=True)
+            }
+        except (OperationalError, ProgrammingError):
+            online = set()
+        now = time.time()
+        online |= {
+            key for key, branch in CONNECTED_BRANCHES.items()
+            if now - branch['last_seen'] <= BRANCH_ONLINE_SECONDS
+        }
+        branches = [
+            {
+                'name': name,
+                'show_in_main_stock': name.lower() not in hidden,
+                'online': name.lower() in online,
+            }
+            for name in known_branch_names()
+        ]
+        return JsonResponse({'status': 'ok', 'branches': branches})
+
+    if request.method == 'POST':
+        try:
+            payload = json.loads(request.body or '{}')
+        except json.JSONDecodeError:
+            return JsonResponse({'status': 'error', 'message': 'Invalid JSON'}, status=400)
+        branch = str(payload.get('branch', '')).strip()
+        show = payload.get('show_in_main_stock')
+        if not branch or not isinstance(show, bool):
+            return JsonResponse({'status': 'error', 'message': 'Branch and show_in_main_stock (true/false) are required.'}, status=400)
+        setting = BranchVisibility.objects.filter(branch__iexact=branch).first()
+        if setting is None:
+            setting = BranchVisibility(branch=branch)
+        setting.show_in_main_stock = show
+        setting.save()
+        return JsonResponse({'status': 'ok', 'branch': setting.branch, 'show_in_main_stock': setting.show_in_main_stock})
+
+    return JsonResponse({'status': 'error', 'message': 'Use GET or POST method'}, status=405)
 
 
 @login_required(login_url='/login/')
@@ -2615,37 +2703,42 @@ def publish_branch_stock_snapshot(request):
             raise ValueError
 
         snapshots = []
+        skipped_products = 0
         for item in products:
-            if not isinstance(item, dict):
-                raise ValueError
-            product_id = int(item.get('product_id'))
-            product_name = str(item.get('product_name', '')).strip()
-            quantity = Decimal(str(item.get('available_quantity')))
-            sold_quantity = abs(Decimal(str(item.get('sold_quantity', 0) or 0))) if 'sold_quantity' in item else None
-            received_quantity = Decimal(str(item.get('received_quantity', 0) or 0)) if 'received_quantity' in item else None
-            pos_movement_balance = None
-            if item.get('movement_balance') not in (None, ''):
-                pos_movement_balance = Decimal(str(item.get('movement_balance'))).quantize(Decimal('1'), rounding=ROUND_HALF_UP)
-            if product_id <= 0 or not product_name or quantity != whole_quantity(quantity):
-                raise ValueError
-            if sold_quantity is not None and sold_quantity != whole_quantity(sold_quantity):
-                raise ValueError
-            if received_quantity is not None and received_quantity != whole_quantity(received_quantity):
-                raise ValueError
-            snapshots.append({
-                'product_id': product_id,
-                'product_name': product_name,
-                'product_code': str(item.get('product_code', '')).strip(),
-                'barcode': str(item.get('barcode', '')).strip(),
-                'selling_price': Decimal(str(item.get('selling_price', 0) or 0)),
-                'available_quantity': quantity,
-                'pos_movement_date': movement_date if sold_quantity is not None or received_quantity is not None else None,
-                'pos_sold_quantity': sold_quantity,
-                'pos_received_quantity': received_quantity,
-                'pos_movement_balance': pos_movement_balance,
-                'tax_rate': pos_tax_rate_from_snapshot(item),
-                'cost_price': pos_cost_price_from_snapshot(item),
-            })
+            # One bad POS row (blank name, non-numeric value) must not block the whole branch.
+            # Fractional stock (e.g. weighed items) is rounded, as catalog quantities are whole numbers.
+            try:
+                if not isinstance(item, dict):
+                    raise ValueError
+                product_id = int(item.get('product_id'))
+                product_name = str(item.get('product_name', '')).strip()
+                quantity = whole_quantity(Decimal(str(item.get('available_quantity'))))
+                sold_quantity = whole_quantity(abs(Decimal(str(item.get('sold_quantity', 0) or 0)))) if 'sold_quantity' in item else None
+                received_quantity = whole_quantity(Decimal(str(item.get('received_quantity', 0) or 0))) if 'received_quantity' in item else None
+                pos_movement_balance = None
+                if item.get('movement_balance') not in (None, ''):
+                    pos_movement_balance = Decimal(str(item.get('movement_balance'))).quantize(Decimal('1'), rounding=ROUND_HALF_UP)
+                selling_price = Decimal(str(item.get('selling_price', 0) or 0))
+                if product_id <= 0 or not product_name or not selling_price.is_finite():
+                    raise ValueError
+                snapshot = {
+                    'product_id': product_id,
+                    'product_name': product_name,
+                    'product_code': str(item.get('product_code', '')).strip(),
+                    'barcode': str(item.get('barcode', '')).strip(),
+                    'selling_price': selling_price,
+                    'available_quantity': quantity,
+                    'pos_movement_date': movement_date if sold_quantity is not None or received_quantity is not None else None,
+                    'pos_sold_quantity': sold_quantity,
+                    'pos_received_quantity': received_quantity,
+                    'pos_movement_balance': pos_movement_balance,
+                    'tax_rate': pos_tax_rate_from_snapshot(item),
+                    'cost_price': pos_cost_price_from_snapshot(item),
+                }
+            except (TypeError, ValueError, InvalidOperation):
+                skipped_products += 1
+                continue
+            snapshots.append(snapshot)
     except (TypeError, ValueError, InvalidOperation, json.JSONDecodeError):
         return JsonResponse({'status': 'error', 'message': 'Branch and valid product stock snapshots are required.'}, status=400)
 
@@ -2824,6 +2917,8 @@ def publish_branch_stock_snapshot(request):
         'branch': branch,
         'updated': updated,
         'movements_recorded': movements_recorded,
+
+        'skipped': skipped_products,
     })
 
 
@@ -4720,7 +4815,13 @@ def branch_status(request):
                 for branch in CONNECTED_BRANCHES.values()
                 if now - branch['last_seen'] <= BRANCH_ONLINE_SECONDS
             ]
-        return JsonResponse({'status': 'ok', 'branches': branches, 'count': len(branches), 'online_count': len(branches)})
+        response_data = {'status': 'ok'}
+        if request.GET.get('scope') == 'main_stock':
+            hidden = hidden_main_stock_branches()
+            branches = [branch for branch in branches if str(branch['name']).strip().lower() not in hidden]
+            response_data['hidden_branches'] = sorted(hidden)
+        response_data.update({'branches': branches, 'count': len(branches), 'online_count': len(branches)})
+        return JsonResponse(response_data)
 
     return JsonResponse({'status': 'error', 'message': 'Use GET or POST method'}, status=405)
 

@@ -7,7 +7,7 @@ from django.contrib.auth import authenticate, get_user_model
 from django.core.management import call_command
 from loraApi.state_store import load_state
 from django.utils import timezone
-from loraApi.models import BranchHeartbeat, DeletedProductSighting, DeletionRecord, InvoiceReprintRequest, MainStockBalance, ProductCatalog, ProductDeletionRequest, ProductRename, ProductRenameBranch, RenameIgnoredBranch, SalesReportRequest, SalesReportSchedule, StockMovement, StockTransfer
+from loraApi.models import BranchVisibility, BranchHeartbeat, DeletedProductSighting, DeletionRecord, InvoiceReprintRequest, MainStockBalance, ProductCatalog, ProductDeletionRequest, ProductRename, ProductRenameBranch, RenameIgnoredBranch, SalesReportRequest, SalesReportSchedule, StockMovement, StockTransfer
 import importlib
 import json
 
@@ -3981,3 +3981,75 @@ class QueueCancelTests(TestCase):
 		self.assertEqual(SalesReportRequest.objects.get(pk='REP2').status, 'processing')
 		self.assertEqual(self.cancel('sales_report', 'missing').status_code, 404)
 		self.assertEqual(self.cancel('other', 'REP2').status_code, 400)
+
+
+class BranchVisibilitySettingsTests(TestCase):
+	def setUp(self):
+		self.user = get_user_model().objects.create_user(username='branch-settings-user', password='BranchSettingsPass4182!')
+		self.client.force_login(self.user)
+		for name in ['GWERU', 'Harare']:
+			self.client.post(
+				'/api/branches/',
+				data=json.dumps({'branch': name, 'device_role': 'Branch PC'}),
+				content_type='application/json',
+			)
+
+	def main_stock_branch_names(self):
+		return [item['name'] for item in self.client.get('/api/branches/?scope=main_stock').json()['branches']]
+
+	def test_settings_page_requires_login(self):
+		self.assertEqual(self.client.get('/stock/settings/').status_code, 200)
+		self.client.logout()
+		self.assertRedirects(self.client.get('/stock/settings/'), '/login/?next=/stock/settings/')
+		self.assertEqual(self.client.get('/api/branches/settings/').status_code, 302)
+
+	def test_branches_are_shown_by_default_and_listed_in_settings(self):
+		self.assertEqual(sorted(self.main_stock_branch_names()), ['GWERU', 'Harare'])
+		branches = self.client.get('/api/branches/settings/').json()['branches']
+		self.assertEqual([(item['name'], item['show_in_main_stock'], item['online']) for item in branches], [('GWERU', True, True), ('Harare', True, True)])
+
+	def test_hidden_branch_is_removed_from_main_stock_only(self):
+		response = self.client.post(
+			'/api/branches/settings/',
+			data=json.dumps({'branch': 'gweru', 'show_in_main_stock': False}),
+			content_type='application/json',
+		)
+		self.assertEqual(response.status_code, 200)
+		self.assertEqual(self.main_stock_branch_names(), ['Harare'])
+		self.assertEqual(self.client.get('/api/branches/?scope=main_stock').json()['hidden_branches'], ['gweru'])
+		self.assertIn('GWERU', [item['name'] for item in self.client.get('/api/branches/').json()['branches']])
+
+		self.client.post(
+			'/api/branches/settings/',
+			data=json.dumps({'branch': 'GWERU', 'show_in_main_stock': True}),
+			content_type='application/json',
+		)
+		self.assertEqual(BranchVisibility.objects.count(), 1)
+		self.assertEqual(sorted(self.main_stock_branch_names()), ['GWERU', 'Harare'])
+
+	def test_settings_rejects_invalid_payload(self):
+		response = self.client.post(
+			'/api/branches/settings/',
+			data=json.dumps({'branch': 'GWERU', 'show_in_main_stock': 'no'}),
+			content_type='application/json',
+		)
+		self.assertEqual(response.status_code, 400)
+
+
+class TolerantStockSnapshotTests(TestCase):
+	def test_fractional_and_invalid_rows_do_not_block_the_batch(self):
+		response = self.client.post(
+			'/api/stock/snapshot/',
+			data=json.dumps({'branch': 'GWERU', 'products': [
+				{'product_id': 501, 'product_name': 'Weighed sugar', 'available_quantity': '2.6'},
+				{'product_id': 502, 'product_name': '', 'available_quantity': 4},
+				{'product_id': 503, 'product_name': 'Bread', 'available_quantity': 'abc'},
+				{'product_id': 504, 'product_name': 'Milk', 'available_quantity': 7},
+			]}),
+			content_type='application/json',
+		)
+		self.assertEqual(response.status_code, 200)
+		self.assertEqual(response.json()['skipped'], 2)
+		self.assertEqual(ProductCatalog.objects.get(branch='GWERU', product_id=501).available_quantity, 3)
+		self.assertEqual(ProductCatalog.objects.get(branch='GWERU', product_id=504).available_quantity, 7)
+		self.assertFalse(ProductCatalog.objects.filter(product_id__in=[502, 503]).exists())
