@@ -527,10 +527,11 @@ public sealed class BranchSyncDashboardForm : Form
         try
         {
             var syncStartedAt = DateTimeOffset.UtcNow;
-            var catalogUrl = $"{_settings.GetApiBaseUrl()}/api/products/shared/";
+            // The branch name lets the API skip branches set not to share products.
+            var catalogUrl = $"{_settings.GetApiBaseUrl()}/api/products/shared/?branch={Uri.EscapeDataString(branchName)}";
             if (_sharedProductCatalogSince.HasValue)
             {
-                catalogUrl += $"?since={Uri.EscapeDataString(_sharedProductCatalogSince.Value.ToString("O", CultureInfo.InvariantCulture))}";
+                catalogUrl += $"&since={Uri.EscapeDataString(_sharedProductCatalogSince.Value.ToString("O", CultureInfo.InvariantCulture))}";
             }
 
             using var response = await client.GetAsync(catalogUrl);

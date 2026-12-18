@@ -315,7 +315,37 @@ class BranchVisibility(models.Model):
 	"""Per-branch display settings. Branches without a row are shown by default."""
 	branch = models.CharField(max_length=255, unique=True)
 	show_in_main_stock = models.BooleanField(default=True)
+	# Off: this branch's products are not sent to other branches, and it receives none.
+	share_products = models.BooleanField(default=True)
 	updated_at = models.DateTimeField(auto_now=True)
 
 	class Meta:
 		ordering = ['branch']
+
+
+class BranchProductRemoval(models.Model):
+	"""Deactivate one product at one branch only (unlike ProductDeletionRequest, which is global).
+
+	Used to take back products that were shared out from a branch that no longer shares.
+	Delivered to the branch PC inside pending_product_deletions with a negative request_id.
+	"""
+	STATUS_CHOICES = [('pending', 'Pending'), ('completed', 'Completed'), ('failed', 'Failed')]
+	branch = models.CharField(max_length=255)
+	product_id = models.IntegerField()
+	product_name = models.CharField(max_length=250, blank=True, default='')
+	source_branch = models.CharField(max_length=255)
+	status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='pending')
+	error = models.TextField(blank=True, default='')
+	requested_by = models.CharField(max_length=255, blank=True, default='')
+	requested_at = models.DateTimeField(auto_now_add=True)
+	updated_at = models.DateTimeField(auto_now=True)
+
+	class Meta:
+		ordering = ['requested_at', 'id']
+		indexes = [
+			models.Index(fields=['branch', 'status'], name='prodremoval_branch_status_idx'),
+			models.Index(fields=['source_branch', 'status'], name='prodremoval_source_idx'),
+		]
+		constraints = [
+			models.UniqueConstraint(fields=['branch', 'product_id'], name='uniq_branch_product_removal'),
+		]

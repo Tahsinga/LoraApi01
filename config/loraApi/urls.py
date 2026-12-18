@@ -1,6 +1,6 @@
 from django.urls import path
 from .views import (
-    branch_settings_api,
+    branch_settings_api, branch_shared_products_api,
     branch_status, branch_sync, cancel_sale, health_check, main_sync,
     index, favicon, confirm_deletion, cancellation_history_api, request_sales_report, complete_sales_report, request_invoice_reprint, complete_invoice_reprint,
     adjust_main_stock, stocktake_branch_products, stocktake_branch_product, stocktake_branch_batch, stocktake_branch_reports, repair_stocktake_branch_batch, stocktake_branch_batch_corrections, submit_branch_stock_updates, create_stock_transfer, complete_stock_transfer, pending_stock_transfers, request_branch_price_update, update_product_tax_rate, update_product_cost_price, copy_branch_cost_prices, cost_price_progress, cancel_cost_price_updates, cancel_queue_item, rename_product, product_rename_status, rename_tracking_branches, force_product_rename, complete_branch_price_update, create_branch_product, next_product_id, complete_branch_product_creation, delete_branch_product, complete_branch_product_deletion, product_catalog, deleted_products, restore_deleted_product, branch_restore_branches, branch_restore_script, branch_restore_main_fallback, delete_product_at_remaining_branches, product_catalog_sync_disabled,
@@ -13,6 +13,7 @@ urlpatterns = [
     path('cancel-sale/', cancel_sale, name='cancel_sale'),
     path('branches/', branch_status, name='branch_status'),
     path('branches/settings/', branch_settings_api, name='branch_settings_api'),
+    path('branches/settings/shared-products/', branch_shared_products_api, name='branch_shared_products_api'),
     path('branch-sync/', branch_sync, name='branch_sync'),
     path('main-sync/', main_sync, name='main_sync'),
     path('confirm-deletion/', confirm_deletion, name='confirm_deletion'),

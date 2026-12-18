@@ -25,7 +25,7 @@ from django.utils.dateparse import parse_date, parse_datetime, parse_time
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.gzip import gzip_page
 
-from .models import BranchHeartbeat, BranchVisibility, DeletedProductSighting, DeletionRecord, InvoiceReprintRequest, MainStockBalance, ProductCatalog, ProductDeletionRequest, ProductIdCounter, ProductRename, ProductRenameBranch, RenameIgnoredBranch, SalesReportRequest, SalesReportSchedule, StockMovement, StockTransfer
+from .models import BranchHeartbeat, BranchProductRemoval, BranchVisibility, DeletedProductSighting, DeletionRecord, InvoiceReprintRequest, MainStockBalance, ProductCatalog, ProductDeletionRequest, ProductIdCounter, ProductRename, ProductRenameBranch, RenameIgnoredBranch, SalesReportRequest, SalesReportSchedule, StockMovement, StockTransfer
 from .state_store import sync_users_to_state
 from .branch_restore import MAIN_FALLBACK_SQL, build_restore_script
 
@@ -74,6 +74,8 @@ This ensures the SAME invoice number that was cancelled is deleted with 100% acc
 
 BRANCH_ONLINE_SECONDS = 300
 CONNECTED_BRANCHES = {}
+# Branch-only product removals handed to a branch PC per sync.
+BRANCH_PRODUCT_REMOVAL_BATCH = 200
 BRANCH_HEARTBEAT_DB_AVAILABLE = True
 PRODUCT_SYNC_QUEUE = Lock()
 PRODUCT_CACHE_VERSION_KEY = 'lora:product-cache-version'
@@ -690,6 +692,119 @@ def known_branch_names():
     return sorted(names.values(), key=str.lower)
 
 
+def isolated_product_branches():
+    """Lower-cased names of branches whose products must stay at that branch only."""
+    try:
+        return {
+            name.strip().lower()
+            for name in BranchVisibility.objects.filter(share_products=False).values_list('branch', flat=True)
+        }
+    except (OperationalError, ProgrammingError):
+        return set()
+
+
+def products_shared_out_from(source_branch):
+    """Products that came from source_branch and were copied to other branches.
+
+    A product counts as the branch's own when its first catalog row is that branch's,
+    and no other branch holds any stock of it, so stock elsewhere is never taken away.
+    Returns {product_id: product_name} and the other-branch rows to deactivate.
+    """
+    source_key = source_branch.strip().lower()
+    source_ids = set(ProductCatalog.objects.filter(branch__iexact=source_branch).values_list('product_id', flat=True))
+    origin = {}
+    names = {}
+    stocked_elsewhere = set()
+    targets = []
+    rows = ProductCatalog.objects.filter(product_id__in=source_ids).order_by('id').values_list(
+        'product_id', 'branch', 'product_name', 'available_quantity',
+    )
+    for product_id, branch, product_name, quantity in rows.iterator(chunk_size=5000):
+        branch_key = branch.strip().lower()
+        origin.setdefault(product_id, branch_key)
+        if branch_key == source_key:
+            names[product_id] = product_name
+            continue
+        if quantity:
+            stocked_elsewhere.add(product_id)
+        if branch_key != 'main':
+            targets.append((branch, product_id, product_name))
+    own_ids = {
+        product_id for product_id in source_ids
+        if origin.get(product_id) == source_key and product_id not in stocked_elsewhere
+    }
+    return (
+        {product_id: names.get(product_id, '') for product_id in own_ids},
+        [target for target in targets if target[1] in own_ids],
+    )
+
+
+@login_required(login_url='/login/')
+def branch_shared_products_api(request):
+    """Preview, or queue, taking a non-sharing branch's products back from every other branch."""
+    if request.method != 'POST':
+        return JsonResponse({'status': 'error', 'message': 'Use POST method'}, status=405)
+    try:
+        payload = json.loads(request.body or '{}')
+    except json.JSONDecodeError:
+        return JsonResponse({'status': 'error', 'message': 'Invalid JSON'}, status=400)
+    branch = str(payload.get('branch', '')).strip()
+    action = str(payload.get('action', 'preview')).strip()
+    if not branch or action not in ('preview', 'remove'):
+        return JsonResponse({'status': 'error', 'message': 'Branch and action (preview or remove) are required.'}, status=400)
+
+    products, targets = products_shared_out_from(branch)
+    per_branch = {}
+    for target_branch, _, _ in targets:
+        per_branch[target_branch] = per_branch.get(target_branch, 0) + 1
+    summary = {
+        'status': 'ok',
+        'branch': branch,
+        'product_count': len(products),
+        'removal_count': len(targets),
+        'branches': [{'name': name, 'count': count} for name, count in sorted(per_branch.items(), key=lambda item: item[0].lower())],
+        'sample': sorted(products.values(), key=str.lower)[:15],
+    }
+    if action == 'preview':
+        return JsonResponse(summary)
+
+    if branch.lower() not in isolated_product_branches():
+        return JsonResponse({'status': 'error', 'message': f'Turn off product sharing for {branch} first.'}, status=400)
+    password = str(payload.get('password', ''))
+    if not password or not request.user.check_password(password):
+        return JsonResponse({'status': 'error', 'message': 'Enter your password to confirm.'}, status=403)
+
+    queued = 0
+    with transaction.atomic():
+        existing = {
+            (row.branch.strip().lower(), row.product_id): row
+            for row in BranchProductRemoval.objects.select_for_update().filter(
+                product_id__in={target[1] for target in targets},
+            )
+        }
+        new_rows = []
+        for target_branch, product_id, product_name in targets:
+            current = existing.get((target_branch.strip().lower(), product_id))
+            if current is None:
+                new_rows.append(BranchProductRemoval(
+                    branch=target_branch,
+                    product_id=product_id,
+                    product_name=product_name,
+                    source_branch=branch,
+                    requested_by=request.user.get_username(),
+                ))
+            elif current.status == 'failed':
+                current.status = 'pending'
+                current.error = ''
+                current.save(update_fields=['status', 'error', 'updated_at'])
+            else:
+                continue
+            queued += 1
+        BranchProductRemoval.objects.bulk_create(new_rows, batch_size=1000)
+    summary['queued'] = queued
+    return JsonResponse(summary)
+
+
 @login_required(login_url='/login/')
 def branch_settings_page(request):
     """Let staff choose which branches appear on the main stock page."""
@@ -715,11 +830,23 @@ def branch_settings_api(request):
             key for key, branch in CONNECTED_BRANCHES.items()
             if now - branch['last_seen'] <= BRANCH_ONLINE_SECONDS
         }
+        isolated = isolated_product_branches()
+        removal_counts = {}
+        try:
+            for row in BranchProductRemoval.objects.values('source_branch', 'status').annotate(total=Count('id')):
+                removal_counts.setdefault(row['source_branch'].strip().lower(), {})[row['status']] = row['total']
+        except (OperationalError, ProgrammingError):
+            pass
         branches = [
             {
                 'name': name,
                 'show_in_main_stock': name.lower() not in hidden,
+                'share_products': name.lower() not in isolated,
                 'online': name.lower() in online,
+                'removals': {
+                    status: removal_counts.get(name.lower(), {}).get(status, 0)
+                    for status in ('pending', 'completed', 'failed')
+                },
             }
             for name in known_branch_names()
         ]
@@ -731,15 +858,25 @@ def branch_settings_api(request):
         except json.JSONDecodeError:
             return JsonResponse({'status': 'error', 'message': 'Invalid JSON'}, status=400)
         branch = str(payload.get('branch', '')).strip()
-        show = payload.get('show_in_main_stock')
-        if not branch or not isinstance(show, bool):
-            return JsonResponse({'status': 'error', 'message': 'Branch and show_in_main_stock (true/false) are required.'}, status=400)
+        changes = {
+            field: payload[field]
+            for field in ('show_in_main_stock', 'share_products')
+            if isinstance(payload.get(field), bool)
+        }
+        if not branch or not changes:
+            return JsonResponse({'status': 'error', 'message': 'Branch and show_in_main_stock or share_products (true/false) are required.'}, status=400)
         setting = BranchVisibility.objects.filter(branch__iexact=branch).first()
         if setting is None:
             setting = BranchVisibility(branch=branch)
-        setting.show_in_main_stock = show
+        for field, value in changes.items():
+            setattr(setting, field, value)
         setting.save()
-        return JsonResponse({'status': 'ok', 'branch': setting.branch, 'show_in_main_stock': setting.show_in_main_stock})
+        return JsonResponse({
+            'status': 'ok',
+            'branch': setting.branch,
+            'show_in_main_stock': setting.show_in_main_stock,
+            'share_products': setting.share_products,
+        })
 
     return JsonResponse({'status': 'error', 'message': 'Use GET or POST method'}, status=405)
 
@@ -3940,6 +4077,9 @@ def complete_branch_product_deletion(request):
     except (TypeError, ValueError, json.JSONDecodeError):
         return JsonResponse({'status': 'error', 'message': 'Branch and deletion request are required.'}, status=400)
 
+    if request_id < 0:
+        return complete_branch_product_removal(branch, -request_id, success, payload)
+
     with transaction.atomic():
         deletion = ProductDeletionRequest.objects.select_for_update().filter(
             pk=request_id,
@@ -3965,6 +4105,27 @@ def complete_branch_product_deletion(request):
 
     invalidate_product_catalog_cache()
     return JsonResponse({'status': 'ok', 'request_id': deletion.pk, 'deletion_status': deletion.status})
+
+
+def complete_branch_product_removal(branch, removal_id, success, payload):
+    error = str(payload.get('error', '') or '')
+    with transaction.atomic():
+        removal = BranchProductRemoval.objects.select_for_update().filter(pk=removal_id, branch__iexact=branch).first()
+        if removal is None:
+            return JsonResponse({'status': 'error', 'message': 'The removal request was not found.'}, status=404)
+        if removal.status != 'pending':
+            return JsonResponse({'status': 'ok', 'removal_status': removal.status})
+        # Already absent from the branch POS is as good as removed.
+        if success or 'was not found' in error:
+            removal.status = 'completed'
+            removal.error = ''
+            ProductCatalog.objects.filter(branch__iexact=removal.branch, product_id=removal.product_id).delete()
+        else:
+            removal.status = 'failed'
+            removal.error = (error or 'Product removal failed.')[:2000]
+        removal.save(update_fields=['status', 'error', 'updated_at'])
+    invalidate_product_catalog_cache()
+    return JsonResponse({'status': 'ok', 'request_id': -removal.pk, 'removal_status': removal.status})
 
 
 @csrf_exempt
@@ -4402,9 +4563,25 @@ def shared_product_catalog(request):
     server_time = timezone.now()
     since = parse_datetime(str(request.GET.get('since', '')).strip())
     full_snapshot = since is None
+    isolated = isolated_product_branches()
+    requesting_branch = str(request.GET.get('branch', '')).strip().lower()
+    if requesting_branch and requesting_branch in isolated:
+        # This branch keeps its own products: it gets nothing from the others.
+        return JsonResponse({
+            'status': 'ok',
+            'changed': False,
+            'full': full_snapshot,
+            'server_time': server_time.isoformat(),
+            'products': [],
+        })
     products = ProductCatalog.objects.filter(branch_confirmed=True).exclude(
         product_id__in=deleted_product_id_subquery(),
-    ).order_by(
+    ).exclude(
+        product_id__in=BranchProductRemoval.objects.order_by().values('product_id'),
+    )
+    for isolated_branch in isolated:
+        products = products.exclude(branch__iexact=isolated_branch)
+    products = products.order_by(
         Case(When(branch__iexact='MAIN', then=0), default=1, output_field=IntegerField()),
         'product_id',
         '-updated_at',
@@ -4994,6 +5171,14 @@ def branch_sync(request):
                 pending_product_creation=True,
             ).values('product_id'),
         ).values('id', 'branch', 'product_id', 'product_name'))
+        # Branch-only removals ride on the same channel; a negative id marks them on completion.
+        pending_product_deletions += [
+            {**row, 'id': -row['id']}
+            for row in BranchProductRemoval.objects.filter(
+                branch__iexact=branch_name,
+                status='pending',
+            ).order_by('id').values('id', 'branch', 'product_id', 'product_name')[:BRANCH_PRODUCT_REMOVAL_BATCH]
+        ]
         with transaction.atomic():
             reprint = InvoiceReprintRequest.objects.select_for_update().filter(
                 branch__iexact=branch_name,

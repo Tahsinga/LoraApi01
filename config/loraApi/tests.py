@@ -7,7 +7,7 @@ from django.contrib.auth import authenticate, get_user_model
 from django.core.management import call_command
 from loraApi.state_store import load_state
 from django.utils import timezone
-from loraApi.models import BranchVisibility, BranchHeartbeat, DeletedProductSighting, DeletionRecord, InvoiceReprintRequest, MainStockBalance, ProductCatalog, ProductDeletionRequest, ProductRename, ProductRenameBranch, RenameIgnoredBranch, SalesReportRequest, SalesReportSchedule, StockMovement, StockTransfer
+from loraApi.models import BranchProductRemoval, BranchVisibility, BranchHeartbeat, DeletedProductSighting, DeletionRecord, InvoiceReprintRequest, MainStockBalance, ProductCatalog, ProductDeletionRequest, ProductRename, ProductRenameBranch, RenameIgnoredBranch, SalesReportRequest, SalesReportSchedule, StockMovement, StockTransfer
 import importlib
 import json
 
@@ -4053,3 +4053,90 @@ class TolerantStockSnapshotTests(TestCase):
 		self.assertEqual(ProductCatalog.objects.get(branch='GWERU', product_id=501).available_quantity, 3)
 		self.assertEqual(ProductCatalog.objects.get(branch='GWERU', product_id=504).available_quantity, 7)
 		self.assertFalse(ProductCatalog.objects.filter(product_id__in=[502, 503]).exists())
+
+
+class BranchProductSharingTests(TestCase):
+	def setUp(self):
+		self.password = 'SharingPass4182!'
+		self.user = get_user_model().objects.create_user(username='sharing-user', password=self.password)
+		self.client.force_login(self.user)
+		# Shared catalog first, then GWERU's own products copied out to the other branches.
+		ProductCatalog.objects.create(branch='COMPLEX', product_id=10, product_name='Shared Bread', available_quantity=4)
+		ProductCatalog.objects.create(branch='GWERU', product_id=10, product_name='Shared Bread', available_quantity=0)
+		ProductCatalog.objects.create(branch='GWERU', product_id=20, product_name='Gweru Soap', available_quantity=7)
+		ProductCatalog.objects.create(branch='GWERU', product_id=30, product_name='Gweru Rice', available_quantity=2)
+		ProductCatalog.objects.create(branch='COMPLEX', product_id=20, product_name='Gweru Soap', available_quantity=0)
+		ProductCatalog.objects.create(branch='WEST', product_id=20, product_name='Gweru Soap', available_quantity=0)
+		ProductCatalog.objects.create(branch='COMPLEX', product_id=30, product_name='Gweru Rice', available_quantity=5)
+		ProductCatalog.objects.create(branch='WEST', product_id=30, product_name='Gweru Rice', available_quantity=0)
+
+	def set_sharing(self, branch, share):
+		return self.client.post(
+			'/api/branches/settings/',
+			data=json.dumps({'branch': branch, 'share_products': share}),
+			content_type='application/json',
+		)
+
+	def shared(self, path='/api/products/shared/'):
+		return sorted(item['product_id'] for item in self.client.get(path).json()['products'])
+
+	def take_back(self, action, password=None):
+		body = {'branch': 'GWERU', 'action': action}
+		if password is not None:
+			body['password'] = password
+		return self.client.post('/api/branches/settings/shared-products/', data=json.dumps(body), content_type='application/json')
+
+	def test_non_sharing_branch_neither_gives_nor_receives(self):
+		self.assertEqual(self.shared(), [10, 20, 30])
+		self.assertEqual(self.set_sharing('gweru', False).json()['share_products'], False)
+		# Products 20 and 30 are still listed by the other branches until they are taken back.
+		self.assertEqual(self.shared(), [10, 20, 30])
+		ProductCatalog.objects.exclude(branch='GWERU').filter(product_id__in=[20, 30]).delete()
+		self.assertEqual(self.shared(), [10])
+		self.assertEqual(self.shared('/api/products/shared/?branch=GWERU'), [])
+		self.assertEqual(self.shared('/api/products/shared/?branch=COMPLEX'), [10])
+
+	def test_preview_picks_only_gweru_products_without_stock_elsewhere(self):
+		data = self.take_back('preview').json()
+		# 10 started at COMPLEX; 30 has stock at COMPLEX. Only 20 is GWERU's own.
+		self.assertEqual(data['product_count'], 1)
+		self.assertEqual(data['removal_count'], 2)
+		self.assertEqual(data['branches'], [{'name': 'COMPLEX', 'count': 1}, {'name': 'WEST', 'count': 1}])
+		self.assertFalse(BranchProductRemoval.objects.exists())
+
+	def test_remove_needs_sharing_off_and_password(self):
+		self.assertEqual(self.take_back('remove', self.password).status_code, 400)
+		self.set_sharing('GWERU', False)
+		self.assertEqual(self.take_back('remove', 'wrong').status_code, 403)
+		self.assertEqual(self.take_back('remove', self.password).json()['queued'], 2)
+		self.assertEqual(self.take_back('remove', self.password).json()['queued'], 0)
+
+	def test_branch_pc_applies_removal_only_at_that_branch(self):
+		self.set_sharing('GWERU', False)
+		self.take_back('remove', self.password)
+		self.assertEqual(self.client.get('/api/branch-sync/?branch=GWERU').json()['pending_product_deletions'], [])
+		pending = self.client.get('/api/branch-sync/?branch=COMPLEX').json()['pending_product_deletions']
+		self.assertEqual(len(pending), 1)
+		self.assertLess(pending[0]['request_id'], 0)
+		self.assertEqual(pending[0]['product_id'], 20)
+
+		done = self.client.post('/api/products/delete/complete/', data=json.dumps({
+			'branch': 'COMPLEX', 'request_id': pending[0]['request_id'], 'success': True,
+		}), content_type='application/json')
+		self.assertEqual(done.json()['removal_status'], 'completed')
+		self.assertFalse(ProductCatalog.objects.filter(branch='COMPLEX', product_id=20).exists())
+		self.assertTrue(ProductCatalog.objects.filter(branch='GWERU', product_id=20).exists())
+
+		west = self.client.get('/api/branch-sync/?branch=WEST').json()['pending_product_deletions'][0]
+		missing = self.client.post('/api/products/delete/complete/', data=json.dumps({
+			'branch': 'WEST', 'request_id': west['request_id'], 'success': False,
+			'error': 'Product 20 was not found in dbo.Products.',
+		}), content_type='application/json')
+		self.assertEqual(missing.json()['removal_status'], 'completed')
+		self.assertEqual(self.client.get('/api/branch-sync/?branch=COMPLEX').json()['pending_product_deletions'], [])
+		# Not a global deletion: GWERU's product is not listed as deleted.
+		self.assertNotIn(20, [item['product_id'] for item in self.client.get('/api/products/deleted/').json()['products']])
+		settings = {item['name']: item for item in self.client.get('/api/branches/settings/').json()['branches']}
+		self.assertEqual(settings['GWERU']['removals'], {'pending': 0, 'completed': 2, 'failed': 0})
+		self.assertFalse(settings['GWERU']['share_products'])
+		self.assertTrue(settings['COMPLEX']['share_products'])
