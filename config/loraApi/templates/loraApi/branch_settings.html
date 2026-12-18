@@ -5,58 +5,128 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Lora | Branch settings</title>
   <style>
-    :root { --ink:#182326; --muted:#6d7b7d; --line:#dbe3df; --paper:#f5f7f4; --white:#fff; --teal:#087f78; --teal-dark:#075d5a; --coral:#d95f4d; }
+    :root { --ink:#182326; --muted:#6d7b7d; --line:#dbe3df; --paper:#f5f7f4; --white:#fff; --teal:#087f78; --teal-dark:#075d5a; --teal-soft:#e7f2ee; --coral:#d95f4d; --amber:#b7791f; --amber-soft:#fff4dc; --red:#a33229; --red-soft:#fde8e5; }
     * { box-sizing:border-box; }
-    body { margin:0; color:var(--ink); background:var(--paper); font-family:Georgia,'Times New Roman',serif; }
-    .shell { min-height:100vh; background:radial-gradient(circle at 90% 0,#dceee7 0,transparent 34%),linear-gradient(135deg,#f8faf7 0,#edf3ef 100%); }
-    header, main { max-width:1000px; margin:auto; padding-left:28px; padding-right:28px; }
-    header { display:flex; justify-content:space-between; align-items:end; gap:24px; padding-top:40px; padding-bottom:28px; }
-    .eyebrow { margin:0 0 8px; color:var(--teal); font:700 12px/1.2 Arial,sans-serif; text-transform:uppercase; }
-    h1 { margin:0; font-size:42px; line-height:1; font-weight:500; }
-    h2 { margin:0 0 6px; font-size:22px; font-weight:500; }
-    .nav { display:flex; align-items:center; gap:16px; flex-wrap:wrap; justify-content:flex-end; }
-    .nav a, .logout-button { color:var(--teal-dark); font:700 12px Arial,sans-serif; text-decoration:none; text-transform:uppercase; }
-    .nav a:hover, .logout-button:hover { color:var(--coral); }
+    body { margin:0; color:var(--ink); background:var(--paper); font-family:Georgia, 'Times New Roman', serif; }
+    .shell { min-height:100vh; background:radial-gradient(circle at 90% 0, #dceee7 0, transparent 34%), linear-gradient(135deg, #f8faf7 0, #edf3ef 100%); }
+
+    /* Header: same as Main stock */
+    header { display:flex; justify-content:space-between; align-items:center; gap:24px; max-width:1180px; margin:42px auto 0; padding:26px 28px 20px; border-bottom:1px solid rgba(201,221,213,.8); }
+    .eyebrow { margin:0 0 7px; color:var(--teal); font:700 10px/1.2 Arial,sans-serif; letter-spacing:1.5px; text-transform:uppercase; }
+    h1 { margin:0; font-size:28px; line-height:1; font-weight:500; white-space:nowrap; }
+    .nav { display:flex; align-items:center; gap:3px; flex-wrap:wrap; justify-content:flex-end; padding:5px; background:rgba(231,242,238,.86); border:1px solid #d6e6e0; border-radius:7px; }
+    .nav-link { padding:9px 10px; color:var(--teal-dark); border-radius:4px; font:700 10px Arial,sans-serif; text-decoration:none; text-transform:uppercase; white-space:nowrap; }
+    .nav-link[aria-current="page"] { color:#fff; background:var(--teal); }
+    .nav-link:not([aria-current="page"]):hover { color:var(--coral); background:#fff; }
     .logout-form { display:inline; margin:0; }
-    .logout-button { padding:0; background:none; border:0; cursor:pointer; }
-    main { padding-bottom:48px; }
-    .sub { margin:0 0 18px; color:var(--muted); font:14px/1.5 Arial,sans-serif; }
-    .toolbar { display:flex; gap:12px; align-items:center; margin-bottom:12px; }
-    .toolbar input { flex:1; height:44px; padding:10px 12px; color:var(--ink); background:#fbfcfa; border:1px solid #cbd7d2; border-radius:3px; font:15px Georgia,serif; }
-    .toolbar input:focus { border-color:var(--teal); outline:2px solid #d9efeb; }
-    .status { min-height:20px; color:var(--muted); font:13px Arial,sans-serif; }
-    .table-wrap { overflow:auto; background:var(--white); border:1px solid var(--line); border-radius:5px; }
+    .logout-button { padding:9px 10px; color:#9c352b; background:transparent; border:0; border-left:1px solid #c9ddd5; cursor:pointer; font:700 10px Arial,sans-serif; text-transform:uppercase; white-space:nowrap; }
+    .logout-button:hover { color:#76271f; background:#fbe9e6; }
+
+    main { max-width:1180px; margin:auto; padding:26px 28px 60px; }
+    .intro { max-width:760px; margin:0 0 24px; color:var(--muted); font:13px/1.6 Arial,sans-serif; }
+
+    /* Summary cards */
+    .stats { display:grid; grid-template-columns:repeat(4, minmax(0, 1fr)); gap:14px; margin-bottom:22px; }
+    .stat { padding:16px 18px; background:var(--white); border:1px solid var(--line); box-shadow:0 12px 35px rgba(28,62,54,.05); }
+    .stat span { display:block; color:var(--muted); font:700 10px Arial,sans-serif; letter-spacing:1px; text-transform:uppercase; }
+    .stat strong { display:block; margin-top:8px; font:500 28px/1 Georgia,serif; }
+    .stat small { display:block; margin-top:6px; color:var(--muted); font:11px Arial,sans-serif; }
+    .stat.attention strong { color:var(--amber); }
+
+    /* Legend explaining the two switches */
+    .legend { display:grid; grid-template-columns:1fr 1fr; gap:14px; margin-bottom:22px; }
+    .legend div { padding:14px 16px; background:var(--teal-soft); border:1px solid #c9ddd5; border-left:4px solid var(--teal); font:12px/1.55 Arial,sans-serif; color:#33464a; }
+    .legend strong { display:block; margin-bottom:3px; color:var(--ink); font:600 14px Georgia,serif; }
+
+    .panel { background:var(--white); border:1px solid var(--line); box-shadow:0 12px 35px rgba(28,62,54,.06); }
+    .panel-head { display:flex; justify-content:space-between; align-items:center; gap:14px; flex-wrap:wrap; padding:18px 22px; border-bottom:1px solid var(--line); }
+    .panel-head h2 { margin:0; font-size:20px; font-weight:500; }
+    .tools { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
+    .search { width:240px; height:40px; padding:8px 12px; color:var(--ink); background:#fbfcfa; border:1px solid #cbd7d2; border-radius:3px; font:14px Georgia,serif; }
+    .search:focus { border-color:var(--teal); outline:2px solid #d9efeb; }
+    .chip-filter { display:flex; padding:3px; background:#eef3f0; border:1px solid var(--line); border-radius:6px; }
+    .chip-filter button { padding:7px 10px; color:var(--teal-dark); background:transparent; border:0; border-radius:4px; cursor:pointer; font:700 10px Arial,sans-serif; text-transform:uppercase; }
+    .chip-filter button[aria-pressed="true"] { color:#fff; background:var(--teal); }
+
     table { width:100%; border-collapse:collapse; }
-    th { padding:12px 16px; color:var(--muted); border-bottom:1px solid var(--line); text-align:left; font:700 10px Arial,sans-serif; text-transform:uppercase; }
-    td { padding:12px 16px; border-bottom:1px solid var(--line); font:14px Arial,sans-serif; vertical-align:middle; }
-    tr:last-child td { border-bottom:0; }
-    tr.hidden-branch td.branch-name { color:var(--muted); }
-    .branch-name { font:16px Georgia,serif; }
-    .pill { display:inline-block; padding:4px 8px; border-radius:4px; font:700 10px Arial,sans-serif; text-transform:uppercase; }
-    .pill.online { background:#e3f3e9; color:#17633f; }
-    .pill.offline { background:#eef2ef; color:#53605e; }
-    .switch { display:inline-flex; align-items:center; gap:10px; cursor:pointer; font:700 11px Arial,sans-serif; text-transform:uppercase; color:#435153; }
-    .switch input { width:18px; height:18px; accent-color:var(--teal); cursor:pointer; }
-    .empty { padding:22px; color:var(--muted); font:14px Arial,sans-serif; }
-    .removal { display:block; margin-top:6px; color:var(--muted); font:12px Arial,sans-serif; }
-    .removal.failed { color:#a33229; }
-    .link-button { margin-top:6px; padding:0; color:var(--teal-dark); background:none; border:0; cursor:pointer; font:700 11px Arial,sans-serif; text-transform:uppercase; text-decoration:underline; }
-    .link-button:hover { color:var(--coral); }
-    dialog { width:min(560px,92vw); padding:24px; border:1px solid var(--line); border-radius:6px; font:14px/1.5 Arial,sans-serif; color:var(--ink); }
-    dialog h3 { margin:0 0 10px; font:500 22px Georgia,serif; }
-    dialog ul { max-height:180px; overflow:auto; margin:8px 0; padding-left:20px; color:#435153; }
-    dialog label { display:block; margin-top:14px; font:700 11px Arial,sans-serif; text-transform:uppercase; color:#435153; }
-    dialog input { width:100%; height:40px; margin-top:6px; padding:8px 10px; border:1px solid #cbd7d2; border-radius:3px; font:15px Georgia,serif; }
-    .dialog-actions { display:flex; justify-content:flex-end; gap:10px; margin-top:18px; }
-    .dialog-actions button { height:40px; padding:0 16px; border:0; border-radius:3px; cursor:pointer; font:700 11px Arial,sans-serif; text-transform:uppercase; }
-    .button-primary { color:white; background:var(--coral); }
-    .button-secondary { color:var(--ink); background:#e7ecea; }
-    .dialog-status { min-height:20px; margin-top:10px; color:#a33229; }
-    @media (max-width:700px) {
-      header { display:block; padding:26px 16px 22px; }
-      .nav { justify-content:flex-start; margin-top:18px; }
-      h1 { font-size:36px; }
-      main { padding:0 14px 32px; }
+    th { padding:12px 22px; color:var(--muted); background:#f8faf9; border-bottom:1px solid var(--line); text-align:left; font:700 10px Arial,sans-serif; letter-spacing:1px; text-transform:uppercase; }
+    td { padding:16px 22px; border-bottom:1px solid #edf1ef; font:13px Arial,sans-serif; vertical-align:middle; }
+    tbody tr:last-child td { border-bottom:0; }
+    tbody tr:hover td { background:#fbfdfc; }
+    .branch-cell { display:flex; align-items:center; gap:10px; }
+    .dot { width:9px; height:9px; flex-shrink:0; border-radius:50%; background:#b9c4c1; }
+    .dot.online { background:#2f9e62; box-shadow:0 0 0 3px #dff2e7; }
+    .branch-name { font:500 16px Georgia,serif; }
+    .branch-meta { display:block; margin-top:2px; color:var(--muted); font:11px Arial,sans-serif; }
+    tr.is-hidden .branch-name { color:var(--muted); }
+
+    /* Toggle switch */
+    .toggle { display:inline-flex; align-items:center; gap:10px; cursor:pointer; user-select:none; }
+    .toggle input { position:absolute; opacity:0; width:1px; height:1px; }
+    .track { position:relative; width:40px; height:22px; flex-shrink:0; background:#c8d2cf; border-radius:22px; transition:background .15s; }
+    .track::after { content:''; position:absolute; top:3px; left:3px; width:16px; height:16px; background:#fff; border-radius:50%; box-shadow:0 1px 3px rgba(0,0,0,.25); transition:transform .15s; }
+    .toggle input:checked + .track { background:var(--teal); }
+    .toggle input:checked + .track::after { transform:translateX(18px); }
+    .toggle input:focus-visible + .track { outline:2px solid var(--coral); outline-offset:2px; }
+    .toggle input:disabled + .track { opacity:.5; }
+    .toggle-label { font:700 11px Arial,sans-serif; text-transform:uppercase; color:#435153; }
+    .toggle-label.off { color:var(--amber); }
+
+    /* Removal progress */
+    .removal { margin-top:10px; max-width:300px; }
+    .progress { height:6px; overflow:hidden; background:#e6ecea; border-radius:6px; }
+    .progress span { display:block; height:100%; background:var(--teal); border-radius:6px; }
+    .removal-text { display:flex; justify-content:space-between; gap:10px; margin-top:5px; color:var(--muted); font:11px Arial,sans-serif; }
+    .removal-text .failed { color:var(--red); font-weight:700; }
+    .action-button { margin-top:10px; padding:8px 12px; color:var(--red); background:var(--red-soft); border:1px solid #f3c9c2; border-radius:3px; cursor:pointer; font:700 10px Arial,sans-serif; text-transform:uppercase; }
+    .action-button:hover { color:#fff; background:var(--red); border-color:var(--red); }
+
+    .empty { padding:30px 22px; color:var(--muted); text-align:center; font:13px Arial,sans-serif; }
+    .toast { position:fixed; left:50%; bottom:24px; z-index:60; max-width:90vw; padding:12px 18px; color:#fff; background:var(--ink); border-radius:6px; box-shadow:0 10px 30px rgba(0,0,0,.2); font:13px Arial,sans-serif; transform:translate(-50%, 30px); opacity:0; pointer-events:none; transition:opacity .2s, transform .2s; }
+    .toast.show { opacity:1; transform:translate(-50%, 0); }
+    .toast.error { background:var(--red); }
+
+    /* Confirmation dialog */
+    dialog { width:min(600px, 94vw); padding:0; border:0; border-radius:8px; box-shadow:0 30px 80px rgba(0,0,0,.25); color:var(--ink); }
+    dialog::backdrop { background:rgba(24,35,38,.45); }
+    .dialog-head { padding:22px 26px 14px; border-bottom:1px solid var(--line); }
+    .dialog-head p { margin:0 0 6px; color:var(--red); font:700 10px Arial,sans-serif; letter-spacing:1.5px; text-transform:uppercase; }
+    .dialog-head h3 { margin:0; font:500 22px Georgia,serif; }
+    .dialog-body { padding:18px 26px; font:13px/1.6 Arial,sans-serif; }
+    .big-number { display:flex; gap:18px; margin-bottom:14px; }
+    .big-number div { flex:1; padding:12px 14px; background:#f6f9f8; border:1px solid var(--line); }
+    .big-number strong { display:block; font:500 26px/1 Georgia,serif; }
+    .big-number span { color:var(--muted); font:11px Arial,sans-serif; }
+    .branch-chips { display:flex; flex-wrap:wrap; gap:6px; max-height:120px; overflow:auto; margin:6px 0 12px; }
+    .branch-chips span { padding:4px 8px; background:var(--teal-soft); border-radius:4px; font:11px Arial,sans-serif; color:var(--teal-dark); }
+    .samples { margin:0; color:var(--muted); font-size:12px; }
+    .safe-list { margin:12px 0 0; padding:10px 14px 10px 30px; background:#f1f8f4; border:1px solid #cfe6da; color:#2c5a45; font-size:12px; }
+    .password-field { display:block; margin-top:16px; color:#435153; font:700 10px Arial,sans-serif; letter-spacing:1px; text-transform:uppercase; }
+    .password-field input { display:block; width:100%; height:42px; margin-top:6px; padding:8px 12px; border:1px solid #cbd7d2; border-radius:3px; font:15px Georgia,serif; }
+    .password-field input:focus { border-color:var(--teal); outline:2px solid #d9efeb; }
+    .dialog-status { min-height:18px; margin-top:8px; color:var(--red); font:12px Arial,sans-serif; }
+    .dialog-actions { display:flex; justify-content:flex-end; gap:10px; padding:14px 26px 22px; }
+    .dialog-actions button { height:42px; padding:0 18px; border:0; border-radius:3px; cursor:pointer; font:700 11px Arial,sans-serif; text-transform:uppercase; }
+    .button-danger { color:#fff; background:var(--red); }
+    .button-danger:hover { background:#7f2720; }
+    .button-danger:disabled { opacity:.45; cursor:not-allowed; }
+    .button-plain { color:var(--ink); background:#e7ecea; }
+    .button-plain:hover { background:#dbe3df; }
+
+    @media (max-width:900px) {
+      header { display:block; margin-top:20px; padding:22px 16px 18px; }
+      .nav { justify-content:flex-start; margin-top:16px; }
+      main { padding:20px 14px 48px; }
+      .stats { grid-template-columns:repeat(2, minmax(0, 1fr)); }
+      .legend { grid-template-columns:1fr; }
+      .search { width:100%; }
+      .tools { width:100%; }
+      /* Rows become cards on small screens */
+      thead { display:none; }
+      table, tbody, tr, td { display:block; width:100%; }
+      tr { padding:14px 16px; border-bottom:1px solid var(--line); }
+      td { padding:6px 0; border:0; }
+      td[data-label]::before { content:attr(data-label); display:block; margin-bottom:6px; color:var(--muted); font:700 10px Arial,sans-serif; letter-spacing:1px; text-transform:uppercase; }
     }
   </style>
 </head>
@@ -64,70 +134,128 @@
 <div class="shell">
   <header>
     <div><p class="eyebrow">Lora operations</p><h1>Branch settings</h1></div>
-    <nav class="nav"><a href="/stock/">Main stock</a><a href="/stock/movements/history/">Product movements</a><a href="/">Sale control</a><form method="post" action="/logout/" class="logout-form">{% csrf_token %}<button type="submit" class="logout-button">Sign out</button></form></nav>
+    <nav class="nav" aria-label="Main navigation"><a class="nav-link" href="/stock/">Main stock</a><a class="nav-link" href="/stock/product-matrix/">Branch stock matrix</a><a class="nav-link" href="/stock/movements/history/">Product movements</a><a class="nav-link" href="/products/deleted/">Deleted products</a><a class="nav-link" href="/">Sale control</a><a class="nav-link" href="/stock/settings/" aria-current="page">Settings</a><form method="post" action="/logout/" class="logout-form">{% csrf_token %}<button type="submit" class="logout-button">Sign out</button></form></nav>
   </header>
   <main>
-    <h2>Branch settings</h2>
-    <p class="sub"><strong>Main stock:</strong> untick to hide a branch from the Main stock branch lists. It keeps syncing, so you can tick it again at any time.<br>
-    <strong>Share products:</strong> untick to keep a branch's products at that branch only. Its products are no longer copied to other branches, and it receives none from them.</p>
-    <div class="toolbar">
-      <input id="branch-filter" type="search" placeholder="Filter branches" autocomplete="off" aria-label="Filter branches">
-      <span id="settings-status" class="status" role="status">Loading branches...</span>
-    </div>
-    <div id="branch-table" class="table-wrap"><p class="empty">Loading...</p></div>
+    <p class="intro">Choose which branches you work with on Main stock, and which branches keep their products to themselves. Changes save as soon as you flip a switch.</p>
+
+    <section class="stats" aria-label="Summary">
+      <div class="stat"><span>Branches</span><strong id="stat-total">–</strong><small id="stat-online">&nbsp;</small></div>
+      <div class="stat"><span>On main stock</span><strong id="stat-shown">–</strong><small id="stat-hidden">&nbsp;</small></div>
+      <div class="stat"><span>Own products only</span><strong id="stat-isolated">–</strong><small>do not share products</small></div>
+      <div class="stat" id="stat-removals-card"><span>Removals waiting</span><strong id="stat-removals">–</strong><small id="stat-removals-note">&nbsp;</small></div>
+    </section>
+
+    <section class="legend">
+      <div><strong>Show on main stock</strong>Off hides the branch from the branch lists on Main stock. It keeps syncing, so turn it back on whenever you need it.</div>
+      <div><strong>Share products</strong>Off keeps the branch's products at that branch only: they are not copied to other branches, and it does not receive theirs.</div>
+    </section>
+
+    <section class="panel">
+      <div class="panel-head">
+        <h2>Branches</h2>
+        <div class="tools">
+          <div class="chip-filter" role="group" aria-label="Show">
+            <button type="button" data-view="all" aria-pressed="true">All</button>
+            <button type="button" data-view="hidden" aria-pressed="false">Hidden</button>
+            <button type="button" data-view="isolated" aria-pressed="false">Own products</button>
+          </div>
+          <input id="branch-filter" class="search" type="search" placeholder="Search branches" autocomplete="off" aria-label="Search branches">
+        </div>
+      </div>
+      <div id="branch-table"><p class="empty">Loading branches...</p></div>
+    </section>
   </main>
-  <dialog id="take-back-dialog">
-    <h3>Remove products from other branches</h3>
-    <div id="take-back-body"></div>
-    <label>Your password<input id="take-back-password" type="password" autocomplete="current-password"></label>
-    <div id="take-back-status" class="dialog-status" role="status"></div>
-    <div class="dialog-actions"><button type="button" id="take-back-cancel" class="button-secondary">Cancel</button><button type="button" id="take-back-confirm" class="button-primary">Remove them</button></div>
+
+  <dialog id="take-back-dialog" aria-labelledby="take-back-title">
+    <div class="dialog-head"><p>Remove products</p><h3 id="take-back-title">Take back products</h3></div>
+    <div class="dialog-body">
+      <div id="take-back-body"></div>
+      <label class="password-field" id="take-back-password-field">Your password to confirm<input id="take-back-password" type="password" autocomplete="current-password"></label>
+      <div id="take-back-status" class="dialog-status" role="status"></div>
+    </div>
+    <div class="dialog-actions"><button type="button" id="take-back-cancel" class="button-plain">Cancel</button><button type="button" id="take-back-confirm" class="button-danger" disabled>Remove them</button></div>
   </dialog>
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
 </div>
 <script>
   const csrfToken = document.querySelector('[name=csrfmiddlewaretoken]').value;
   const table = document.querySelector('#branch-table');
-  const statusLabel = document.querySelector('#settings-status');
   const filterInput = document.querySelector('#branch-filter');
+  const toast = document.querySelector('#toast');
   let branches = [];
+  let view = 'all';
+  let toastTimer = null;
 
   function escapeHtml(value) {
     return String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
   }
 
-  function removalSummary(branch) {
+  function showToast(message, isError = false) {
+    toast.textContent = message;
+    toast.classList.toggle('error', isError);
+    toast.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => toast.classList.remove('show'), 3500);
+  }
+
+  function toggle(branch, field, on, onText, offText) {
+    return `<label class="toggle"><input type="checkbox" data-branch="${escapeHtml(branch.name)}" data-field="${field}" ${on ? 'checked' : ''}><span class="track"></span><span class="toggle-label ${on ? '' : 'off'}">${on ? onText : offText}</span></label>`;
+  }
+
+  function removalBlock(branch) {
     const removals = branch.removals || {};
-    const total = (removals.pending || 0) + (removals.completed || 0) + (removals.failed || 0);
+    const done = removals.completed || 0;
+    const waiting = removals.pending || 0;
+    const failed = removals.failed || 0;
+    const total = done + waiting + failed;
     let html = '';
     if (total) {
-      html += `<span class="removal">Taken back from other branches: ${removals.completed || 0} done, ${removals.pending || 0} waiting</span>`;
-      if (removals.failed) html += `<span class="removal failed">${removals.failed} failed - press the button below to retry</span>`;
+      const percent = Math.round((done / total) * 100);
+      html += `<div class="removal"><div class="progress" aria-hidden="true"><span style="width:${percent}%"></span></div>
+        <div class="removal-text"><span>Taken back: ${done} of ${total}</span>${failed ? `<span class="failed">${failed} failed</span>` : (waiting ? `<span>${waiting} waiting</span>` : '<span>Done</span>')}</div></div>`;
     }
-    if (!branch.share_products) {
-      html += `<button type="button" class="link-button" data-take-back="${escapeHtml(branch.name)}">Remove its products from other branches</button>`;
+    if (!branch.share_products && (!total || failed)) {
+      html += `<button type="button" class="action-button" data-take-back="${escapeHtml(branch.name)}">${failed ? 'Retry failed removals' : 'Remove its products from other branches'}</button>`;
     }
     return html;
   }
 
-  function render() {
-    const query = filterInput.value.trim().toLowerCase();
-    const rows = branches.filter(branch => branch.name.toLowerCase().includes(query));
+  function renderStats() {
+    const online = branches.filter(branch => branch.online).length;
     const shown = branches.filter(branch => branch.show_in_main_stock).length;
-    statusLabel.textContent = `${shown} of ${branches.length} branch(es) shown on main stock.`;
+    const isolated = branches.filter(branch => !branch.share_products).length;
+    const waiting = branches.reduce((sum, branch) => sum + ((branch.removals || {}).pending || 0), 0);
+    const failed = branches.reduce((sum, branch) => sum + ((branch.removals || {}).failed || 0), 0);
+    document.querySelector('#stat-total').textContent = branches.length;
+    document.querySelector('#stat-online').textContent = `${online} online now`;
+    document.querySelector('#stat-shown').textContent = shown;
+    document.querySelector('#stat-hidden').textContent = `${branches.length - shown} hidden`;
+    document.querySelector('#stat-isolated').textContent = isolated;
+    document.querySelector('#stat-removals').textContent = waiting;
+    document.querySelector('#stat-removals-note').textContent = failed ? `${failed} failed` : (waiting ? 'applied on each branch sync' : 'nothing waiting');
+    document.querySelector('#stat-removals-card').classList.toggle('attention', waiting > 0 || failed > 0);
+  }
+
+  function render() {
+    renderStats();
+    const query = filterInput.value.trim().toLowerCase();
+    const rows = branches.filter(branch => branch.name.toLowerCase().includes(query)
+      && (view === 'all' || (view === 'hidden' && !branch.show_in_main_stock) || (view === 'isolated' && !branch.share_products)));
     if (!rows.length) {
-      table.innerHTML = `<p class="empty">${branches.length ? 'No branches match your filter.' : 'No branches have connected yet.'}</p>`;
+      table.innerHTML = `<p class="empty">${branches.length ? 'No branches match.' : 'No branches have connected yet.'}</p>`;
       return;
     }
-    table.innerHTML = `<table><thead><tr><th>Branch</th><th>Connection</th><th>Main stock</th><th>Share products</th></tr></thead><tbody>${rows.map(branch => `
-      <tr class="${branch.show_in_main_stock ? '' : 'hidden-branch'}">
-        <td class="branch-name">${escapeHtml(branch.name)}</td>
-        <td><span class="pill ${branch.online ? 'online' : 'offline'}">${branch.online ? 'Online' : 'Offline'}</span></td>
-        <td><label class="switch"><input type="checkbox" data-branch="${escapeHtml(branch.name)}" data-field="show_in_main_stock" ${branch.show_in_main_stock ? 'checked' : ''}>${branch.show_in_main_stock ? 'Shown' : 'Hidden'}</label></td>
-        <td><label class="switch"><input type="checkbox" data-branch="${escapeHtml(branch.name)}" data-field="share_products" ${branch.share_products ? 'checked' : ''}>${branch.share_products ? 'Shared' : 'This branch only'}</label>${removalSummary(branch)}</td>
+    table.innerHTML = `<table><thead><tr><th>Branch</th><th>Show on main stock</th><th>Share products</th></tr></thead><tbody>${rows.map(branch => `
+      <tr class="${branch.show_in_main_stock ? '' : 'is-hidden'}">
+        <td><div class="branch-cell"><span class="dot ${branch.online ? 'online' : ''}" title="${branch.online ? 'Online' : 'Offline'}"></span><div><span class="branch-name">${escapeHtml(branch.name)}</span><span class="branch-meta">${branch.online ? 'Online' : 'Offline'}</span></div></div></td>
+        <td data-label="Show on main stock">${toggle(branch, 'show_in_main_stock', branch.show_in_main_stock, 'Shown', 'Hidden')}</td>
+        <td data-label="Share products">${toggle(branch, 'share_products', branch.share_products, 'Shared', 'Own products only')}${removalBlock(branch)}</td>
       </tr>`).join('')}</tbody></table>`;
   }
 
   async function load() {
+    if (document.querySelector('#take-back-dialog').open) return;
     try {
       const response = await fetch(`/api/branches/settings/?_=${Date.now()}`, { cache: 'no-store' });
       const data = await response.json();
@@ -135,8 +263,7 @@
       branches = data.branches || [];
       render();
     } catch (error) {
-      statusLabel.textContent = error.message;
-      table.innerHTML = '<p class="empty">Branches unavailable.</p>';
+      table.innerHTML = `<p class="empty">${escapeHtml(error.message)}</p>`;
     }
   }
 
@@ -145,34 +272,43 @@
     if (!checkbox) return;
     const name = checkbox.dataset.branch;
     const field = checkbox.dataset.field;
-    const show = checkbox.checked;
+    const on = checkbox.checked;
     checkbox.disabled = true;
-    statusLabel.textContent = `Saving ${name}...`;
     try {
       const response = await fetch('/api/branches/settings/', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'X-CSRFToken': csrfToken },
-        body: JSON.stringify({ branch: name, [field]: show }),
+        body: JSON.stringify({ branch: name, [field]: on }),
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.message || 'Save failed.');
       const branch = branches.find(item => item.name === name);
       if (branch) { branch.show_in_main_stock = data.show_in_main_stock; branch.share_products = data.share_products; }
       render();
-      statusLabel.textContent = field === 'share_products'
-        ? `${name} ${show ? 'now shares its products with other branches.' : 'now keeps its products to itself.'}`
-        : `${name} is now ${show ? 'shown on' : 'hidden from'} main stock.`;
+      showToast(field === 'share_products'
+        ? `${name} ${on ? 'shares its products again.' : 'now keeps its products to itself.'}`
+        : `${name} is now ${on ? 'shown on' : 'hidden from'} main stock.`);
     } catch (error) {
-      checkbox.checked = !show;
+      checkbox.checked = !on;
       checkbox.disabled = false;
-      statusLabel.textContent = `Could not save ${name}: ${error.message}`;
+      showToast(`Could not save ${name}: ${error.message}`, true);
     }
   });
 
+  document.querySelectorAll('[data-view]').forEach(button => button.addEventListener('click', () => {
+    view = button.dataset.view;
+    document.querySelectorAll('[data-view]').forEach(item => item.setAttribute('aria-pressed', String(item === button)));
+    render();
+  }));
+  filterInput.addEventListener('input', render);
+
+  // Taking back a branch's products from the other branches
   const takeBackDialog = document.querySelector('#take-back-dialog');
+  const takeBackTitle = document.querySelector('#take-back-title');
   const takeBackBody = document.querySelector('#take-back-body');
   const takeBackStatus = document.querySelector('#take-back-status');
   const takeBackPassword = document.querySelector('#take-back-password');
+  const takeBackPasswordField = document.querySelector('#take-back-password-field');
   const takeBackConfirm = document.querySelector('#take-back-confirm');
   let takeBackBranch = '';
 
@@ -191,21 +327,37 @@
     const button = event.target.closest('[data-take-back]');
     if (!button) return;
     takeBackBranch = button.dataset.takeBack;
+    takeBackTitle.textContent = `Take back ${takeBackBranch}'s products`;
     takeBackPassword.value = '';
     takeBackStatus.textContent = '';
     takeBackConfirm.disabled = true;
-    takeBackBody.innerHTML = `<p>Checking ${escapeHtml(takeBackBranch)}'s products...</p>`;
+    takeBackPasswordField.hidden = true;
+    takeBackBody.innerHTML = `<p>Checking which products came from ${escapeHtml(takeBackBranch)}...</p>`;
     takeBackDialog.showModal();
     try {
       const data = await postSharedProducts({ branch: takeBackBranch, action: 'preview' });
       if (!data.removal_count) {
-        takeBackBody.innerHTML = `<p>No products from ${escapeHtml(takeBackBranch)} are left at other branches.</p>`;
+        takeBackBody.innerHTML = `<p>No products from ${escapeHtml(takeBackBranch)} are left at other branches. Nothing to do.</p>`;
         return;
       }
-      takeBackBody.innerHTML = `<p><strong>${data.product_count}</strong> product(s) came from ${escapeHtml(takeBackBranch)} and have no stock anywhere else. They will be deactivated at these branches (${data.removal_count} in total). Sales history is kept, and ${escapeHtml(takeBackBranch)} keeps all of them.</p>
-        <ul>${data.branches.map(item => `<li>${escapeHtml(item.name)}: ${item.count}</li>`).join('')}</ul>
-        <p>For example: ${data.sample.map(escapeHtml).join(', ')}${data.product_count > data.sample.length ? ', ...' : ''}</p>`;
+      const name = escapeHtml(takeBackBranch);
+      takeBackBody.innerHTML = `
+        <div class="big-number">
+          <div><strong>${data.product_count}</strong><span>products from ${name}</span></div>
+          <div><strong>${data.branches.length}</strong><span>branches</span></div>
+          <div><strong>${data.removal_count}</strong><span>removals</span></div>
+        </div>
+        <p>They will be deactivated at:</p>
+        <div class="branch-chips">${data.branches.map(item => `<span>${escapeHtml(item.name)} · ${item.count}</span>`).join('')}</div>
+        <p class="samples">For example: ${data.sample.map(escapeHtml).join(', ')}${data.product_count > data.sample.length ? ', ...' : ''}</p>
+        <ul class="safe-list">
+          <li>${name} keeps all of its products.</li>
+          <li>Products with stock at another branch are left alone.</li>
+          <li>Sales history is kept; products are deactivated, not erased.</li>
+        </ul>`;
+      takeBackPasswordField.hidden = false;
       takeBackConfirm.disabled = false;
+      takeBackPassword.focus();
     } catch (error) {
       takeBackBody.innerHTML = `<p>${escapeHtml(error.message)}</p>`;
     }
@@ -217,18 +369,19 @@
     try {
       const data = await postSharedProducts({ branch: takeBackBranch, action: 'remove', password: takeBackPassword.value });
       takeBackDialog.close();
-      statusLabel.textContent = `Queued ${data.queued} removal(s). Each branch applies them on its next syncs (200 at a time).`;
+      showToast(`Queued ${data.queued} removal(s). Each branch applies them on its next syncs.`);
       load();
     } catch (error) {
       takeBackStatus.textContent = error.message;
       takeBackConfirm.disabled = false;
     }
   });
+  takeBackPassword.addEventListener('keydown', event => { if (event.key === 'Enter' && !takeBackConfirm.disabled) takeBackConfirm.click(); });
   document.querySelector('#take-back-cancel').addEventListener('click', () => takeBackDialog.close());
 
-  filterInput.addEventListener('input', render);
   load();
-  setInterval(load, 30000);
+  setInterval(load, 20000);
 </script>
+{% include 'loraApi/_bandwidth_meter.html' %}
 </body>
 </html>

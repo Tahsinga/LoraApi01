@@ -70,6 +70,9 @@
     .branch-load-row .selected-branch { margin:0; }
     .branch-load-actions { display:flex; flex:0 0 auto; gap:8px; align-items:center; }
     .branch-selector { display:block; }
+    .hidden-branches-note { display:inline-flex; align-items:center; gap:6px; padding:7px 10px; color:var(--teal-dark); background:#fff; border:1px solid #c9ddd5; border-radius:4px; font:700 10px Arial,sans-serif; letter-spacing:.5px; text-transform:uppercase; text-decoration:none; white-space:nowrap; }
+    .hidden-branches-note:hover { color:var(--coral); border-color:var(--coral); }
+    .hidden-branches-note[hidden] { display:none; }
     .transfer-panel .selected-branch { flex:0 1 190px; min-width:145px; margin:0; padding:10px 12px; }
     .transfer-panel .selected-branch span { display:block; margin-bottom:4px; }
     .transfer-panel .selected-branch-name { margin:0; }
@@ -469,6 +472,7 @@
             <span id="selected-branch-name" class="selected-branch-name">Loading branches...</span>
           </div>
           <label class="branch-selector">Select branch<select id="selected-branch" required><option value="">Loading branches...</option></select></label>
+          <a id="hidden-branches-note" class="hidden-branches-note" href="/stock/settings/" title="Choose which branches appear here" hidden></a>
           <div class="branch-load-actions">
             <button id="load-stock-button" class="load-stock-button" type="button">Load stock</button>
             <button id="refresh-stock-button" class="refresh-stock-button" type="button">Refresh figures</button>
@@ -1878,6 +1882,9 @@
       const data = await response.json();
       if (requestId !== branchRefreshRequestId) return;
       const hiddenBranchNames = new Set((data.hidden_branches || []).map(name => String(name).trim().toLowerCase()));
+      const hiddenBranchesNote = document.querySelector('#hidden-branches-note');
+      hiddenBranchesNote.hidden = !hiddenBranchNames.size;
+      hiddenBranchesNote.textContent = `${hiddenBranchNames.size} hidden · Manage`;
       let currentBranch = selectedBranch.value || localStorage.getItem(selectedBranchKey) || '';
       if (hiddenBranchNames.has(currentBranch.trim().toLowerCase())) {
         currentBranch = '';
