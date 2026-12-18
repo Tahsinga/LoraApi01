@@ -1,3 +1,4 @@
+from decimal import Decimal
 from datetime import datetime, timedelta, timezone as datetime_timezone
 import re
 from unittest.mock import patch
@@ -4093,10 +4094,21 @@ class BranchProductSharingTests(TestCase):
 		self.assertEqual(self.shared(), [10, 20, 30])
 		ProductCatalog.objects.exclude(branch='GWERU').filter(product_id__in=[20, 30]).delete()
 		self.assertEqual(self.shared(), [10])
+		# Website tax 0 = not reported yet: never sent back over the POS's own rate.
+		self.assertEqual(self.shared('/api/products/shared/?branch=GWERU'), [])
+		ProductCatalog.objects.filter(branch='GWERU').update(tax_rate=Decimal('15.5'))
 		self.assertEqual(self.shared('/api/products/shared/?branch=GWERU'), [10, 20, 30])
 		self.assertEqual(self.shared('/api/products/shared/?branch=COMPLEX'), [10])
-		ProductCatalog.objects.create(branch='COMPLEX', product_id=40, product_name='Complex Only')
+		ProductCatalog.objects.create(branch='COMPLEX', product_id=40, product_name='Complex Only', tax_rate=Decimal('15.5'))
 		self.assertEqual(self.shared('/api/products/shared/?branch=GWERU'), [10, 20, 30])
+
+	def test_gweru_pos_tax_rate_is_shown_on_the_website(self):
+		self.set_sharing('GWERU', False)
+		response = self.client.post('/api/stock/snapshot/', data=json.dumps({'branch': 'GWERU', 'products': [
+			{'product_id': 20, 'product_name': 'Gweru Soap', 'available_quantity': 7, 'tax_rate': '15.5'},
+		]}), content_type='application/json')
+		self.assertEqual(response.status_code, 200)
+		self.assertEqual(ProductCatalog.objects.get(branch='GWERU', product_id=20).tax_rate, Decimal('15.50'))
 
 	def test_non_sharing_branch_still_gets_tax_rate_changes_for_its_own_products(self):
 		self.set_sharing('GWERU', False)

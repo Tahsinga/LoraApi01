@@ -4571,7 +4571,9 @@ def shared_product_catalog(request):
     if requesting_branch and requesting_branch in isolated:
         # A branch that keeps its own products gets only those, so website changes
         # to them (tax rate, name, cost) still reach it, but nothing from other branches.
-        products = products.filter(branch__iexact=requesting_branch)
+        # A 0 tax on the website only means its POS rate has not been reported yet; the
+        # branch POS overwrites its tax with what it is sent, so never send that 0 back.
+        products = products.filter(branch__iexact=requesting_branch).exclude(tax_rate=0)
     else:
         products = products.exclude(
             product_id__in=BranchProductRemoval.objects.order_by().values('product_id'),
