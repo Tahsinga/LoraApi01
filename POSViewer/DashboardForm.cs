@@ -555,6 +555,18 @@ public sealed class DashboardForm : Form
                 throw new InvalidOperationException($"Could not determine the company ID for ProductID {productId} in branch {branch}; return was not applied.");
             }
 
+            // Read the line before it is deleted so the Quantum-style credit note can be printed.
+            ReceiptPrinter.ReturnSnapshot? returnSnapshot = null;
+            try
+            {
+                returnSnapshot = await ReceiptPrinter.CaptureReturnSnapshotAsync(
+                    connection, transaction, invoiceNum, branch, (int)coid, productId, entryNo);
+            }
+            catch (Exception ex)
+            {
+                AddLog($"[WARNING] Could not read the return line for the credit note: {ex.Message}", Color.Orange);
+            }
+
             // Delete the movement record - use multiple strategies to ensure it's deleted
             int deletedRows = 0;
             
@@ -673,7 +685,20 @@ public sealed class DashboardForm : Form
 
             await NotifyGatewayInvoiceDeletedAsync(invoiceNum, branch, productId, entryNo);
 
-            var printed = ReceiptPrinter.TryPrint(
+            bool printed;
+            string printError;
+            if (returnSnapshot is not null)
+            {
+                (printed, printError) = await ReceiptPrinter.TryPrintReturnCreditNoteAsync(
+                    _settings.PrinterName,
+                    connection,
+                    returnSnapshot,
+                    branch,
+                    returnReference,
+                    "Return / Credit");
+            }
+            else
+            printed = ReceiptPrinter.TryPrint(
                 _settings.PrinterName,
                 "CANCELLATION CONFIRMATION",
                 new List<(string Label, string Value)>
@@ -688,7 +713,7 @@ public sealed class DashboardForm : Form
                     ("Date", DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss")),
                     ("Machine", Environment.MachineName)
                 },
-                out var printError);
+                out printError);
 
             if (!printed)
             {

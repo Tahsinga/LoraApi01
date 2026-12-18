@@ -69,12 +69,258 @@ public static class ReceiptPrinter
         }
     }
 
-    private static async Task<DataTable> LoadProcedureAsync(
+    /// <summary>
+    /// Prints a whole-invoice credit note in Quantum's CREDIT NOTE layout, using the rows
+    /// Quantum's SalesCancelledForPeriodByInvoiceDetails returns after CancelSale.
+    /// </summary>
+    public static async Task<(bool Success, string Error)> TryPrintQuantumCreditNoteAsync(
+        string printerName,
+        SqlConnection connection,
+        int invoiceNumber,
+        int companyId,
+        string branch,
+        DataTable cancelledDetails)
+    {
+        if (string.IsNullOrWhiteSpace(printerName))
+        {
+            return (false, "No receipt printer is selected.");
+        }
+
+        if (cancelledDetails.Rows.Count == 0)
+        {
+            return (false, $"No cancelled invoice details were found for invoice {invoiceNumber}.");
+        }
+
+        try
+        {
+            var header = cancelledDetails.Rows[0];
+            var customerDetails = await LoadProcedureAsync(connection, "FetchCustomerDetails",
+                ("@customername", GetText(header, "ref")), ("@branch", branch), ("@coid", companyId));
+            var branchDetails = await LoadProcedureAsync(connection, "GetBranchDetails",
+                ("@coid", companyId), ("@branch", branch));
+            var paymentDetails = await LoadProcedureAsync(connection, "GetInvoicePayDetailsFiscal",
+                ("@invoicenum", invoiceNumber), ("@branch", branch), ("@coid", companyId));
+
+            var text = BuildQuantumReceiptText(
+                "CREDIT NOTE",
+                invoiceNumber.ToString(CultureInfo.InvariantCulture),
+                header,
+                cancelledDetails.Rows.Cast<DataRow>(),
+                customerDetails,
+                branchDetails,
+                paymentDetails,
+                receipt =>
+                {
+                    receipt.AppendLine($"Credit Note Number:{GetText(header, "CreditNoteNum")}");
+                    receipt.AppendLine($"Comments: {GetText(header, "CreditNoteComment")}");
+                },
+                GetDecimal(header, "invdiscount"));
+            return TryPrintInvoiceText(printerName, text, out var printError)
+                ? (true, string.Empty)
+                : (false, printError);
+        }
+        catch (Exception ex)
+        {
+            return (false, ex.Message);
+        }
+    }
+
+    /// <summary>
+    /// The invoice line(s) being returned, read before the Movement row is deleted.
+    /// </summary>
+    public sealed class ReturnSnapshot
+    {
+        public required DataRow Header { get; init; }
+        public required DataTable Lines { get; init; }
+        public int InvoiceNumber { get; init; }
+        public int CompanyId { get; init; }
+    }
+
+    /// <summary>
+    /// Reads the returned product line(s) and the original invoice header so a Quantum-style
+    /// credit note can still be printed after the Movement row is deleted. Returns null if nothing matched.
+    /// </summary>
+    public static async Task<ReturnSnapshot?> CaptureReturnSnapshotAsync(
+        SqlConnection connection,
+        SqlTransaction? transaction,
+        string invoiceNumber,
+        string branch,
+        int companyId,
+        int productId,
+        string? entryNo)
+    {
+        if (!int.TryParse(invoiceNumber, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsedInvoiceNumber))
+        {
+            return null;
+        }
+
+        var hasEntryNo = int.TryParse(entryNo, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsedEntryNo) && parsedEntryNo > 0;
+        var linesSql = @"
+            SELECT
+                m.coid AS coid,
+                COALESCE(NULLIF(LTRIM(RTRIM(CAST(p.ProductCode AS nvarchar(100)))), ''), CAST(m.ProductID AS nvarchar(50))) AS HSCode,
+                COALESCE(NULLIF(LTRIM(RTRIM(p.ProductDesc)), ''), CONCAT('Product ', m.ProductID)) AS Description,
+                COALESCE(NULLIF(LTRIM(RTRIM(p.UOM)), ''), 'EA') AS UOM,
+                CAST(ABS(COALESCE(m.Quantity, 0)) AS decimal(28, 6)) AS Quantity,
+                CAST(COALESCE(m.SellingPrice, 0) AS decimal(28, 6)) AS Unit_Selling_Price,
+                CAST(ABS(COALESCE(m.TaxAmt, 0)) AS decimal(28, 6)) AS Tax,
+                CAST(COALESCE(m.DiscountAmt, 0) AS decimal(28, 6)) AS DiscountAmt,
+                CAST(ABS(COALESCE(m.Quantity, 0)) * COALESCE(m.SellingPrice, 0) - COALESCE(m.DiscountAmt, 0) AS decimal(28, 6)) AS Sub_Total,
+                CAST('' AS nvarchar(200)) AS Comments,
+                COALESCE(NULLIF(LTRIM(RTRIM(m.DoneBy)), ''), '') AS Done_By,
+                CAST(m.TranDate AS nvarchar(20)) AS Sale_Date,
+                CAST('' AS nvarchar(20)) AS trantime,
+                CAST('Cash' AS nvarchar(200)) AS ref,
+                COALESCE(NULLIF(pm.Currency, ''), '') AS Currency,
+                COALESCE(m.ReceiptDisplayPaymentMethod, 0) AS PaymentMethod
+            FROM [dbo].[Movement] AS m
+            LEFT JOIN [dbo].[Products] AS p ON p.ProductID = m.ProductID
+            OUTER APPLY (
+                SELECT TOP 1 Currency
+                FROM [dbo].[PaymentMethods]
+                WHERE PaymentMethodID = m.ReceiptDisplayPaymentMethod
+                  AND (coid = m.coid OR coid IS NULL)
+                ORDER BY CASE WHEN coid = m.coid THEN 0 ELSE 1 END
+            ) AS pm
+            WHERE m.InvoiceNum = @invoiceNum
+              AND m.ProductID = @productId
+              AND UPPER(LTRIM(RTRIM(CAST(m.Branch AS nvarchar(100))))) = UPPER(LTRIM(RTRIM(@branch)))";
+        if (companyId > 0)
+        {
+            linesSql += " AND m.coid = @coid";
+        }
+
+        if (hasEntryNo)
+        {
+            linesSql += " AND m.EntryNo = @entryNo";
+        }
+
+        using var command = new SqlCommand(linesSql, connection, transaction);
+        command.Parameters.AddWithValue("@invoiceNum", parsedInvoiceNumber);
+        command.Parameters.AddWithValue("@productId", productId);
+        command.Parameters.AddWithValue("@branch", branch);
+        if (companyId > 0)
+        {
+            command.Parameters.AddWithValue("@coid", companyId);
+        }
+
+        if (hasEntryNo)
+        {
+            command.Parameters.AddWithValue("@entryNo", parsedEntryNo);
+        }
+
+        var lines = new DataTable();
+        using (var reader = await command.ExecuteReaderAsync())
+        {
+            lines.Load(reader);
+        }
+
+        if (lines.Rows.Count == 0)
+        {
+            return null;
+        }
+
+        if (companyId <= 0)
+        {
+            companyId = (int)GetDecimal(lines.Rows[0], "coid");
+        }
+
+        // Prefer Quantum's own invoice header (teller, date, time, customer, currency) when available.
+        DataRow header = lines.Rows[0];
+        try
+        {
+            var invoiceDetails = await LoadProcedureAsync(connection, transaction, "SalesForPeriodByInvoiceDetails",
+                ("@invoicenum", parsedInvoiceNumber), ("@coid", companyId), ("@branch", branch));
+            if (invoiceDetails.Rows.Count > 0)
+            {
+                header = invoiceDetails.Rows[0];
+            }
+        }
+        catch (SqlException)
+        {
+            // Fall back to the Movement row for the header.
+        }
+
+        return new ReturnSnapshot
+        {
+            Header = header,
+            Lines = lines,
+            InvoiceNumber = parsedInvoiceNumber,
+            CompanyId = companyId
+        };
+    }
+
+    /// <summary>
+    /// Prints a single-product return in Quantum's CREDIT NOTE layout from a snapshot taken before deletion.
+    /// </summary>
+    public static async Task<(bool Success, string Error)> TryPrintReturnCreditNoteAsync(
+        string printerName,
+        SqlConnection connection,
+        ReturnSnapshot snapshot,
+        string branch,
+        string creditReference,
+        string comment)
+    {
+        if (string.IsNullOrWhiteSpace(printerName))
+        {
+            return (false, "No receipt printer is selected.");
+        }
+
+        try
+        {
+            var customerDetails = new DataTable();
+            var branchDetails = new DataTable();
+            try
+            {
+                customerDetails = await LoadProcedureAsync(connection, "FetchCustomerDetails",
+                    ("@customername", GetText(snapshot.Header, "ref")), ("@branch", branch), ("@coid", snapshot.CompanyId));
+                branchDetails = await LoadProcedureAsync(connection, "GetBranchDetails",
+                    ("@coid", snapshot.CompanyId), ("@branch", branch));
+            }
+            catch (SqlException)
+            {
+                // Print without the company header / customer block rather than not at all.
+            }
+
+            var text = BuildQuantumReceiptText(
+                "CREDIT NOTE",
+                snapshot.InvoiceNumber.ToString(CultureInfo.InvariantCulture),
+                snapshot.Header,
+                snapshot.Lines.Rows.Cast<DataRow>(),
+                customerDetails,
+                branchDetails,
+                new DataTable(),
+                receipt =>
+                {
+                    receipt.AppendLine($"Credit Note Number:{creditReference}");
+                    receipt.AppendLine($"Comments: {comment}");
+                },
+                0m);
+            return TryPrintInvoiceText(printerName, text, out var printError)
+                ? (true, string.Empty)
+                : (false, printError);
+        }
+        catch (Exception ex)
+        {
+            return (false, ex.Message);
+        }
+    }
+
+    private static Task<DataTable> LoadProcedureAsync(
         SqlConnection connection,
         string procedureName,
         params (string Name, object Value)[] parameters)
     {
-        using var command = new SqlCommand(procedureName, connection)
+        return LoadProcedureAsync(connection, null, procedureName, parameters);
+    }
+
+    private static async Task<DataTable> LoadProcedureAsync(
+        SqlConnection connection,
+        SqlTransaction? transaction,
+        string procedureName,
+        params (string Name, object Value)[] parameters)
+    {
+        using var command = new SqlCommand(procedureName, connection, transaction)
         {
             CommandType = CommandType.StoredProcedure
         };
@@ -96,13 +342,49 @@ public static class ReceiptPrinter
         DataTable branchDetails,
         DataTable paymentDetails)
     {
-        var receipt = new StringBuilder();
         var invoice = invoiceDetails.Rows[0];
+        return BuildQuantumReceiptText(
+            "FISCAL TAX INVOICE",
+            invoiceNumber,
+            invoice,
+            invoiceDetails.Rows.Cast<DataRow>(),
+            customerDetails,
+            branchDetails,
+            paymentDetails,
+            receipt =>
+            {
+                receipt.AppendLine("RE-PRINT");
+                receipt.AppendLine(GetDecimal(invoice, "PaymentMethod") == 10m ? "ACCOUNT SALE" : "CASH SALE");
+            },
+            GetDecimal(invoice, "invdiscount"));
+    }
+
+    /// <summary>
+    /// Quantum receipt layout (PrintHeader + ItemsToBePrinted + PrintFooter), shared by the
+    /// invoice reprint and the credit note.
+    /// </summary>
+    private static string BuildQuantumReceiptText(
+        string documentTitle,
+        string invoiceNumber,
+        DataRow invoice,
+        IEnumerable<DataRow> lineRows,
+        DataTable customerDetails,
+        DataTable branchDetails,
+        DataTable paymentDetails,
+        Action<StringBuilder> appendDocumentLines,
+        decimal invoiceDiscount)
+    {
+        var receipt = new StringBuilder();
         var branchInfo = branchDetails.Rows.Count > 0 ? branchDetails.Rows[0] : null;
         var customer = customerDetails.Rows.Count > 0 ? customerDetails.Rows[0] : null;
         var width = 42;
 
-        AppendCentered(receipt, "FISCAL TAX INVOICE", width);
+        AppendCentered(receipt, documentTitle, width);
+        if (string.Equals(documentTitle, "CREDIT NOTE", StringComparison.Ordinal))
+        {
+            receipt.AppendLine();
+        }
+
         if (branchInfo is not null)
         {
             AppendCentered(receipt, GetText(branchInfo, "CompanyName"), width);
@@ -117,8 +399,7 @@ public static class ReceiptPrinter
 
         receipt.AppendLine($"Teller: {GetText(invoice, "Done_By")}");
         receipt.AppendLine();
-        receipt.AppendLine("RE-PRINT");
-        receipt.AppendLine(GetDecimal(invoice, "PaymentMethod") == 10m ? "ACCOUNT SALE" : "CASH SALE");
+        appendDocumentLines(receipt);
         receipt.AppendLine();
         receipt.AppendLine($"Invoice Number: {invoiceNumber}");
 
@@ -151,8 +432,7 @@ public static class ReceiptPrinter
 
         decimal taxTotal = 0m;
         decimal subtotal = 0m;
-        decimal invoiceDiscount = GetDecimal(invoice, "invdiscount");
-        foreach (DataRow row in invoiceDetails.Rows)
+        foreach (var row in lineRows)
         {
             var unitPrice = GetDecimal(row, "Unit_Selling_Price");
             if (unitPrice == 0m)
@@ -200,7 +480,7 @@ public static class ReceiptPrinter
 
         var isAccountSale = GetDecimal(invoice, "PaymentMethod") == 10m;
         receipt.AppendLine($"Payment Method:{(isAccountSale ? "Account" : "COD")}");
-        if (!isAccountSale)
+        if (!isAccountSale && paymentDetails.Rows.Count > 0)
         {
             foreach (DataRow payment in paymentDetails.Rows)
             {
@@ -333,6 +613,10 @@ public static class ReceiptPrinter
             var totalColumn = table.Columns.IndexOf("Total");
             var taxTotalColumn = table.Columns.IndexOf("TaxTotal");
             var invoiceColumn = table.Columns.IndexOf("InvoiceNumber");
+            var isReturnColumn = table.Columns.IndexOf("IsReturn");
+            bool IsReturnRow(DataRow row) => isReturnColumn >= 0
+                && !row.IsNull(isReturnColumn)
+                && Convert.ToInt32(row[isReturnColumn], CultureInfo.InvariantCulture) == 1;
             var cashierPaymentMethods = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
             var reportPaymentMethods = new HashSet<string>(StringComparer.Ordinal);
             foreach (DataRow tableRow in table.Rows)
@@ -353,7 +637,7 @@ public static class ReceiptPrinter
 
             var cashierPaymentLineCount = cashierPaymentMethods.Values.Sum(methods => methods.Count);
             var pageHeight = Math.Clamp(
-                400 + cashierPaymentMethods.Count * 74 + cashierPaymentLineCount * 16 + reportPaymentMethods.Count * 32,
+                400 + cashierPaymentMethods.Count * 92 +cashierPaymentLineCount * 16 + reportPaymentMethods.Count * 32,
                 700,
                 3200);
             document.DefaultPageSettings.PaperSize = new PaperSize("Sales Report", 315, pageHeight);
@@ -385,6 +669,7 @@ public static class ReceiptPrinter
                 var salesByCurrency = new Dictionary<string, decimal>(StringComparer.Ordinal);
                 var taxesByCurrency = new Dictionary<string, decimal>(StringComparer.Ordinal);
                 var allInvoices = new HashSet<string>(StringComparer.Ordinal);
+                var returnsByCashier = new Dictionary<string, decimal>(StringComparer.Ordinal);
                 var totalReceiptCount = 0L;
                 decimal totalUsdTax = 0m;
                 if (invoiceColumn >= 0)
@@ -393,7 +678,7 @@ public static class ReceiptPrinter
                     {
                         var rowCashier = cashierColumn >= 0 ? tableRow[cashierColumn]?.ToString() ?? "Unknown" : "Unknown";
                         var invoiceNumber = tableRow[invoiceColumn]?.ToString() ?? string.Empty;
-                        if (string.IsNullOrWhiteSpace(invoiceNumber))
+                        if (string.IsNullOrWhiteSpace(invoiceNumber) || IsReturnRow(tableRow))
                         {
                             continue;
                         }
@@ -426,6 +711,11 @@ public static class ReceiptPrinter
                         : 1m;
                     if (totalColumn >= 0 && decimal.TryParse(tableRow[totalColumn]?.ToString(), out var rowTotal))
                     {
+                        if (IsReturnRow(tableRow))
+                        {
+                            returnsByCashier[rowCashier] = returnsByCashier.GetValueOrDefault(rowCashier) + rowTotal;
+                        }
+
                         salesByCurrency[currencyCode] = salesByCurrency.GetValueOrDefault(currencyCode) + rowTotal;
                         totalsByPaymentMethod[paymentKey] = totalsByPaymentMethod.GetValueOrDefault(paymentKey) + rowTotal;
                         if (!totalsByCashier.TryGetValue(rowCashier, out var cashierTotals))
@@ -458,19 +748,33 @@ public static class ReceiptPrinter
                 y += 10;
                 eventArgs.Graphics.DrawString("CASHIER PAYMENT TOTALS", boldFont, Brushes.Black, bounds.Left, y);
                 y += 20;
-                foreach (var cashierTotal in receiptCountsByCashier.OrderBy(entry => entry.Key))
+                // Users with only returns that day have no receipts but must still be listed.
+                var reportCashiers = receiptCountsByCashier.Keys
+                    .Union(totalsByCashier.Keys, StringComparer.Ordinal)
+                    .OrderBy(cashier => cashier, StringComparer.Ordinal)
+                    .ToList();
+                foreach (var cashier in reportCashiers)
                 {
-                    eventArgs.Graphics.DrawString(cashierTotal.Key, boldFont, Brushes.Black, bounds.Left, y);
+                    eventArgs.Graphics.DrawString(cashier, boldFont, Brushes.Black, bounds.Left, y);
                     y += 18;
-                    eventArgs.Graphics.DrawString($"Receipts: {cashierTotal.Value}", bodyFont, Brushes.Black, bounds.Left + 10, y);
+                    eventArgs.Graphics.DrawString($"Receipts: {receiptCountsByCashier.GetValueOrDefault(cashier)}", bodyFont, Brushes.Black, bounds.Left + 10, y);
                     y += 16;
-                    if (totalsByCashier.TryGetValue(cashierTotal.Key, out var cashierPayments))
+                    if (totalsByCashier.TryGetValue(cashier, out var cashierPayments))
                     {
                         foreach (var cashierPayment in cashierPayments.OrderBy(entry => entry.Key))
                         {
                             eventArgs.Graphics.DrawString($"{cashierPayment.Key}: {cashierPayment.Value:0.00}", bodyFont, Brushes.Black, bounds.Left + 10, y);
                             y += 16;
                         }
+
+                        if (returnsByCashier.TryGetValue(cashier, out var cashierReturns) && cashierReturns != 0m)
+                        {
+                            eventArgs.Graphics.DrawString($"Returns (included above): {cashierReturns:0.00}", bodyFont, Brushes.Black, bounds.Left + 10, y);
+                            y += 16;
+                        }
+
+                        eventArgs.Graphics.DrawString($"User total: {cashierPayments.Values.Sum():0.00}", boldFont, Brushes.Black, bounds.Left + 10, y);
+                        y += 18;
                     }
                 }
 
@@ -494,13 +798,21 @@ public static class ReceiptPrinter
                 y += 18;
                 eventArgs.Graphics.DrawString($"Total tax: {taxesByPaymentMethod.Values.Sum():0.00}", boldFont, Brushes.Black, bounds.Left, y);
                 y += 18;
+                if (returnsByCashier.Values.Sum() != 0m)
+                {
+                    eventArgs.Graphics.DrawString($"Total returns (included above): {returnsByCashier.Values.Sum():0.00}", boldFont, Brushes.Black, bounds.Left, y);
+                    y += 18;
+                }
                 eventArgs.Graphics.DrawString($"Total receipts: {totalReceiptCount}", boldFont, Brushes.Black, bounds.Left, y);
                 y += 22;
                 eventArgs.Graphics.DrawLine(Pens.Black, bounds.Left, y, bounds.Right, y);
                 y += 10;
-                foreach (var cashierTotal in receiptCountsByCashier.OrderBy(entry => entry.Key))
+                foreach (var cashier in reportCashiers)
                 {
-                    eventArgs.Graphics.DrawString($"{cashierTotal.Key}: {cashierTotal.Value} receipt(s)", bodyFont, Brushes.Black, bounds.Left, y);
+                    var userTotal = totalsByCashier.TryGetValue(cashier, out var summaryPayments)
+                        ? summaryPayments.Values.Sum()
+                        : 0m;
+                    eventArgs.Graphics.DrawString($"{cashier}: {receiptCountsByCashier.GetValueOrDefault(cashier)} receipt(s) | Total: {userTotal:0.00}", bodyFont, Brushes.Black, bounds.Left, y);
                     y += 18;
                 }
                 y += 6;
