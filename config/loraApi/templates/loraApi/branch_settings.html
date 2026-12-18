@@ -160,7 +160,7 @@
             <button type="button" data-view="hidden" aria-pressed="false">Hidden</button>
             <button type="button" data-view="isolated" aria-pressed="false">Own products</button>
           </div>
-          <input id="branch-filter" class="search" type="search" placeholder="Search branches" autocomplete="off" aria-label="Search branches">
+          <input id="branch-filter" class="search" type="search" name="branch-search" placeholder="Search branches" autocomplete="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-1p-ignore aria-label="Search branches">
         </div>
       </div>
       <div id="branch-table"><p class="empty">Loading branches...</p></div>
@@ -169,11 +169,12 @@
 
   <dialog id="take-back-dialog" aria-labelledby="take-back-title">
     <div class="dialog-head"><p>Remove products</p><h3 id="take-back-title">Take back products</h3></div>
-    <div class="dialog-body">
+    <form class="dialog-body" id="take-back-form" method="dialog" autocomplete="on">
+      <input type="text" name="username" autocomplete="username" value="{{ user.get_username }}" hidden aria-hidden="true" tabindex="-1">
       <div id="take-back-body"></div>
-      <label class="password-field" id="take-back-password-field">Your password to confirm<input id="take-back-password" type="password" autocomplete="current-password"></label>
+      <label class="password-field" id="take-back-password-field">Your password to confirm<input id="take-back-password" type="password" name="password" autocomplete="current-password"></label>
       <div id="take-back-status" class="dialog-status" role="status"></div>
-    </div>
+    </form>
     <div class="dialog-actions"><button type="button" id="take-back-cancel" class="button-plain">Cancel</button><button type="button" id="take-back-confirm" class="button-danger" disabled>Remove them</button></div>
   </dialog>
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
@@ -301,6 +302,10 @@
     render();
   }));
   filterInput.addEventListener('input', render);
+  let searchTouched = false;
+  filterInput.addEventListener('keydown', () => { searchTouched = true; });
+  filterInput.addEventListener('focus', () => { searchTouched = true; });
+  setTimeout(() => { if (!searchTouched && filterInput.value) { filterInput.value = ''; render(); } }, 800);
 
   // Taking back a branch's products from the other branches
   const takeBackDialog = document.querySelector('#take-back-dialog');
@@ -376,7 +381,10 @@
       takeBackConfirm.disabled = false;
     }
   });
-  takeBackPassword.addEventListener('keydown', event => { if (event.key === 'Enter' && !takeBackConfirm.disabled) takeBackConfirm.click(); });
+  document.querySelector('#take-back-form').addEventListener('submit', event => {
+    event.preventDefault();
+    if (!takeBackConfirm.disabled) takeBackConfirm.click();
+  });
   document.querySelector('#take-back-cancel').addEventListener('click', () => takeBackDialog.close());
 
   load();
