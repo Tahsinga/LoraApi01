@@ -4243,3 +4243,163 @@ class RestoreAtChosenBranchesTests(TestCase):
         self.assertEqual(self.restore(['NOWHERE']).status_code, 400)
         self.assertFalse(BranchProductRemoval.objects.exists())
         self.assertFalse(ProductDeletionRequest.objects.filter(status='restored').exists())
+
+
+class DeleteAtOwnNumberingBranchTests(TestCase):
+    """MVUMA and GWERU keep their own products, so a number there can be another product."""
+
+    def setUp(self):
+        self.password = 'OwnNumberPass4182!'
+        self.client.force_login(get_user_model().objects.create_user(username='own-number-user', password=self.password))
+        for branch in ('MVUMA', 'GWERU'):
+            BranchVisibility.objects.create(branch=branch, share_products=False)
+        for branch, product_id, name in (
+            ('MAIN', 4209, 'PREMIER MAHEU'), ('WEST', 4209, 'PREMIER MAHEU'), ('SISK', 4209, 'PREMIER MAHEU'),
+            ('MVUMA', 4209, 'RAHA RICE 2KG'),
+            ('MAIN', 52204, 'RAHA 5KG'), ('WEST', 52204, 'RAHA 5KG'), ('GWERU', 52204, 'Raha  5KG'),
+            ('MAIN', 77, 'TOP JAM'), ('MVUMA', 77, 'TOP JAM'),
+        ):
+            ProductCatalog.objects.create(
+                branch=branch, product_id=product_id, product_name=name, branch_confirmed=True,
+                selling_price=Decimal('2.00'), tax_rate=Decimal('15.5'),
+            )
+
+    def post(self, path, body):
+        return self.client.post(path, data=json.dumps(body), content_type='application/json')
+
+    def delete(self, branch, product_id, **extra):
+        return self.post('/api/products/delete/', {
+            'branch': branch, 'product_id': product_id, 'password': self.password, **extra,
+        })
+
+    def pending(self, branch):
+        return self.client.get(f'/api/branch-sync/?branch={branch}').json()['pending_product_deletions']
+
+    def apply(self, branch):
+        for item in self.pending(branch):
+            self.assertEqual(self.post('/api/products/delete/complete/', {
+                'branch': branch, 'request_id': item['request_id'], 'success': True,
+            }).status_code, 200)
+
+    def created(self, branch, product_id):
+        self.assertEqual(self.post('/api/products/create/complete/', {
+            'branch': branch, 'product_id': product_id, 'success': True,
+        }).status_code, 200)
+
+    def snapshot(self, branch, product_id, name):
+        response = self.post('/api/stock/snapshot/', {'branch': branch, 'products': [
+            {'product_id': product_id, 'product_name': name, 'available_quantity': 3},
+        ]})
+        self.assertEqual(response.status_code, 200)
+
+    def inbox(self):
+        return {(item['branch'], item['product_id']) for item in self.client.get('/api/products/inbox/').json()['products']}
+
+    def shared(self, branch):
+        return {item['product_id'] for item in self.client.get(f'/api/products/shared/?branch={branch}').json()['products']}
+
+    def deleted_rows(self):
+        return self.client.get('/api/products/deleted/').json()['products']
+
+    def test_deleting_at_mvuma_reaches_only_mvuma(self):
+        preview = self.delete('MVUMA', 4209, preview=True, password='').json()
+        self.assertEqual((preview['branch_only'], preview['branches']), (True, ['MVUMA']))
+        response = self.delete('MVUMA', 4209)
+        self.assertEqual(response.status_code, 202, response.content)
+        self.assertEqual(response.json()['branches'], ['MVUMA'])
+        self.assertEqual(self.pending('WEST'), [])
+        self.assertNotIn(('MVUMA', 4209), self.inbox())
+        self.apply('MVUMA')
+        for branch in ('WEST', 'SISK'):
+            self.assertIn((branch, 4209), self.inbox())
+            self.snapshot(branch, 4209, 'PREMIER MAHEU')
+            self.assertEqual(self.pending(branch), [])
+        self.assertIn(4209, self.shared('WEST'))
+        self.assertTrue(ProductCatalog.objects.filter(branch='MAIN', product_id=4209).exists())
+        summary = self.client.get('/api/stock/summary/?branch=WEST').json()
+        self.assertIn(4209, [item['product_id'] for item in summary['products']])
+
+    def test_deleting_elsewhere_leaves_mvumas_different_product(self):
+        preview = self.delete('WEST', 4209, preview=True, password='').json()
+        self.assertEqual(preview['branches'], ['SISK', 'WEST'])
+        self.assertEqual(preview['left_alone'], [{'branch': 'MVUMA', 'product_name': 'RAHA RICE 2KG'}])
+        self.assertFalse(ProductDeletionRequest.objects.exists())
+        self.assertEqual(self.delete('WEST', 4209, password='wrong').status_code, 403)
+
+        self.assertEqual(self.delete('WEST', 4209).json()['branches'], ['SISK', 'WEST'])
+        self.snapshot('MVUMA', 4209, 'RAHA RICE 2KG')
+        self.assertEqual(self.pending('MVUMA'), [])
+        self.assertIn(('MVUMA', 4209), self.inbox())
+        self.assertNotIn(('SISK', 4209), self.inbox())
+        self.assertIn(4209, self.shared('MVUMA'))
+        self.assertNotIn(4209, self.shared('WEST'))
+        # A sharing branch that still has it is told again, as before.
+        self.apply('SISK')
+        ProductDeletionRequest.objects.filter(branch='SISK').update(updated_at=timezone.now() - timedelta(hours=1))
+        self.snapshot('SISK', 4209, 'PREMIER MAHEU')
+        self.assertEqual([item['product_id'] for item in self.pending('SISK')], [4209])
+
+    def test_the_same_product_at_gweru_is_still_deleted_with_the_rest(self):
+        self.assertEqual(self.delete('WEST', 52204).json()['branches'], ['GWERU', 'WEST'])
+
+    def test_both_products_with_one_number_are_deleted_and_restored_apart(self):
+        self.assertEqual(self.delete('MVUMA', 4209).status_code, 202)
+        self.assertEqual(self.delete('MVUMA', 4209).status_code, 409)
+        self.assertEqual(self.delete('WEST', 4209).status_code, 202)
+        for branch in ('MVUMA', 'WEST', 'SISK'):
+            self.apply(branch)
+        self.assertEqual(
+            {(row['branch'], row['scope']) for row in self.deleted_rows()},
+            {('MVUMA', 'mvuma'), ('WEST', ''), ('SISK', '')},
+        )
+
+        restored = self.post('/api/products/restore/', {'product_id': 4209, 'branches': ['MVUMA']})
+        self.assertEqual(restored.json()['product_name'], 'RAHA RICE 2KG')
+        self.created('MVUMA', 4209)
+        self.assertIn(('MVUMA', 4209), self.inbox())
+        self.assertNotIn(('WEST', 4209), self.inbox())
+        self.assertEqual(
+            {row['branch']: row['restore_status'] for row in self.deleted_rows()},
+            {'MVUMA': 'restored', 'WEST': 'not_restored', 'SISK': 'not_restored'},
+        )
+
+        self.assertEqual(self.post('/api/products/restore/', {'product_id': 4209}).status_code, 202)
+        mvuma = ProductCatalog.objects.get(branch='MVUMA', product_id=4209)
+        self.assertEqual((mvuma.product_name, mvuma.pending_product_creation), ('RAHA RICE 2KG', False))
+
+    def test_restoring_the_others_leaves_mvumas_deletion(self):
+        self.delete('MVUMA', 4209)
+        self.delete('WEST', 4209)
+        for branch in ('MVUMA', 'WEST', 'SISK'):
+            self.apply(branch)
+        self.post('/api/products/restore/', {'product_id': 4209, 'branches': ['WEST', 'SISK']})
+        self.assertEqual(ProductDeletionRequest.objects.get(branch='MVUMA').status, 'completed')
+        for branch in ('WEST', 'SISK'):
+            self.created(branch, 4209)
+        self.assertIn(4209, self.shared('WEST'))
+
+    def test_product_only_mvuma_had_leaves_main_too(self):
+        self.delete('MVUMA', 77)
+        self.apply('MVUMA')
+        self.assertFalse(ProductCatalog.objects.filter(product_id=77).exists())
+        self.post('/api/products/restore/', {'product_id': 77, 'branches': ['MVUMA']})
+        self.created('MVUMA', 77)
+        self.assertTrue(ProductCatalog.objects.filter(branch='MAIN', product_id=77).exists())
+
+    def test_still_active_at_mvuma_is_sent_again_only_for_the_same_name(self):
+        self.delete('MVUMA', 4209)
+        self.apply('MVUMA')
+        ProductDeletionRequest.objects.update(updated_at=timezone.now() - timedelta(hours=1))
+        self.snapshot('MVUMA', 4209, 'SOMETHING ELSE')
+        self.assertEqual(self.pending('MVUMA'), [])
+        self.snapshot('MVUMA', 4209, 'RAHA RICE 2KG')
+        self.assertEqual(len(self.pending('MVUMA')), 1)
+        self.assertTrue(ProductDeletionRequest.objects.get(status='pending').branch_only)
+        self.assertEqual(self.client.get('/api/products/deleted/').json()['still_active'][0]['scope'], 'mvuma')
+
+    def test_turning_sharing_back_on_does_not_spread_the_deletion(self):
+        self.delete('MVUMA', 4209)
+        self.apply('MVUMA')
+        BranchVisibility.objects.filter(branch='MVUMA').update(share_products=True)
+        self.assertIn(('WEST', 4209), self.inbox())
+        self.assertIn(4209, self.shared('WEST'))

@@ -125,8 +125,53 @@ def get_or_create_branch_catalog(branch, product_id, defaults):
     return catalog, False
 
 
-def deleted_product_id_subquery():
-    return ProductDeletionRequest.objects.exclude(status='restored').order_by().values('product_id')
+def deleted_at_branch(branch):
+    """The deletions in force at one branch.
+
+    Branches that share products use the same numbering, so a deletion at one counts at
+    all of them. A branch that keeps its own products can have a different product under
+    the same number, so only deletions sent to that branch itself count there.
+    """
+    branch = str(branch or '').strip()
+    active = ProductDeletionRequest.objects.exclude(status='restored').order_by()
+    if branch.lower() in isolated_product_branches():
+        return active.filter(branch__iexact=branch)
+    return active.filter(Q(branch_only=False) | Q(branch__iexact=branch))
+
+
+def without_deleted_products(rows):
+    """Leave out catalog rows whose product is deleted at that row's own branch."""
+    active = ProductDeletionRequest.objects.exclude(status='restored').order_by()
+    isolated = isolated_product_branches()
+    own_scope = isolated | {
+        name.strip().lower()
+        for name in active.filter(branch_only=True).values_list('branch', flat=True).distinct()
+    }
+    deleted = Q(product_id__in=active.filter(branch_only=False).values('product_id'))
+    for branch in sorted(isolated):
+        deleted &= ~Q(branch__iexact=branch)
+    for branch in sorted(own_scope):
+        deleted |= Q(branch__iexact=branch, product_id__in=active.filter(branch__iexact=branch).values('product_id'))
+    return rows.exclude(deleted)
+
+
+def sightings_still_deleted(sightings):
+    """Only the sightings whose product is deleted at that branch, not just somewhere else."""
+    sightings = list(sightings)
+    product_ids = {item.product_id for item in sightings}
+    deleted = {}
+    for item in sightings:
+        key = item.branch.strip().casefold()
+        if key not in deleted:
+            deleted[key] = set(
+                deleted_at_branch(item.branch).filter(product_id__in=product_ids).values_list('product_id', flat=True)
+            )
+    return [item for item in sightings if item.product_id in deleted[item.branch.strip().casefold()]]
+
+
+def deletion_scope(deletion):
+    """'' for a deletion at the sharing branches, the branch name for a branch-only one."""
+    return deletion.branch.strip().casefold() if deletion.branch_only else ''
 
 
 AUTO_DELETE_USER = 'auto-sync'
@@ -148,17 +193,20 @@ def auto_delete_still_active_products(sightings=None, now=None):
       * the branch's last deletion changed in the last 30 minutes (its POS may
         not have applied it yet - avoids queueing the same deletion repeatedly);
       * a stock transfer for the product is still running at that branch;
+      * the branch keeps its own products and nobody deleted a product of this name
+        there by hand (same number, different product);
       * it was already sent automatically 3 times since anyone last deleted it
         by hand (the POS keeps reporting it: needs a person, not a loop).
     Returns the (branch, product_id) pairs that were queued.
     """
     now = now or timezone.now()
     if sightings is None:
-        sightings = DeletedProductSighting.objects.filter(product_id__in=deleted_product_id_subquery())
+        sightings = DeletedProductSighting.objects.all()
     ignored = ignored_rename_branches()
-    sightings = [item for item in sightings if item.branch.casefold() not in ignored]
+    sightings = sightings_still_deleted(item for item in sightings if item.branch.casefold() not in ignored)
     if not sightings:
         return []
+    isolated = isolated_product_branches()
 
     product_ids = {item.product_id for item in sightings}
     requests_by_product = {}
@@ -181,6 +229,15 @@ def auto_delete_still_active_products(sightings=None, now=None):
         if key in busy:
             continue
         at_branch = [item for item in active if item.branch.casefold() == key[0]]
+        if key[0].strip() in isolated:
+            active = at_branch
+            if not any(
+                item.requested_by != AUTO_DELETE_USER and names_match(item.product_name, sighting.product_name)
+                for item in at_branch
+            ):
+                continue
+        else:
+            active = [item for item in active if not item.branch_only] or at_branch
         if any(item.status == 'pending' for item in at_branch):
             continue
         latest = at_branch[0] if at_branch else None
@@ -205,6 +262,7 @@ def auto_delete_still_active_products(sightings=None, now=None):
             selling_price=first_known('selling_price'),
             tax_rate=first_known('tax_rate'),
             requested_by=AUTO_DELETE_USER,
+            branch_only=active[0].branch_only,
         )
         requests_by_product.setdefault(sighting.product_id, []).insert(0, deletion)
         queued.append((sighting.branch, sighting.product_id))
@@ -544,13 +602,11 @@ def product_stock_matrix(request):
 
 def branch_restore_rows(branch):
     """What the cloud holds for one branch: active (not deleted) products and stock."""
-    products = ProductCatalog.objects.filter(
+    products = without_deleted_products(ProductCatalog.objects.filter(
         branch__iexact=branch,
         branch_confirmed=True,
         pending_product_creation=False,
-    ).exclude(
-        product_id__in=deleted_product_id_subquery(),
-    ).order_by('product_id')
+    )).order_by('product_id')
     rows = []
     for product in products:
         price = product.selling_price
@@ -589,12 +645,10 @@ def branch_restore_branches(request):
 
     last_seen = branch_restore_last_seen()
     totals = {}
-    for row in ProductCatalog.objects.filter(
+    for row in without_deleted_products(ProductCatalog.objects.filter(
         branch_confirmed=True,
         pending_product_creation=False,
-    ).exclude(branch__iexact='MAIN').exclude(branch='').exclude(
-        product_id__in=deleted_product_id_subquery(),
-    ).values('branch').annotate(
+    ).exclude(branch__iexact='MAIN').exclude(branch='')).values('branch').annotate(
         products=Count('id'),
         units=Sum('available_quantity'),
         last_stock_update=Max('updated_at'),
@@ -1324,12 +1378,10 @@ def stocktake_branch_products(request):
     skipped_pending = 0
     negative_zeroed = 0
     with transaction.atomic():
-        products = list(ProductCatalog.objects.select_for_update().filter(
+        products = list(without_deleted_products(ProductCatalog.objects.select_for_update().filter(
             branch__iexact=branch,
             branch_confirmed=True,
-        ).exclude(
-            product_id__in=deleted_product_id_subquery(),
-        ).order_by('product_id'))
+        )).order_by('product_id'))
         product_ids = [product.product_id for product in products]
         # Adjustments the branch has not picked up yet are replaced by this one, so every
         # product is in the new adjustment with its current branch quantity.
@@ -1468,9 +1520,7 @@ def submit_branch_stock_updates(request):
             ).first()
             if catalog is None:
                 return JsonResponse({'status': 'error', 'message': f'{item["product_name"]} is no longer available at {item["branch"]}.'}, status=409)
-            if ProductDeletionRequest.objects.filter(
-                product_id=item['product_id'],
-            ).exclude(status='restored').exists():
+            if deleted_at_branch(item['branch']).filter(product_id=item['product_id']).exists():
                 return JsonResponse({'status': 'error', 'message': f'{item["product_name"]} has a deletion request and cannot receive stock updates.'}, status=409)
             if StockTransfer.objects.filter(
                 branch__iexact=item['branch'],
@@ -1919,10 +1969,10 @@ def stock_summary(request):
     if selected_date is None:
         return JsonResponse({'status': 'error', 'message': 'Use a valid date.'}, status=400)
 
-    catalog = ProductCatalog.objects.filter(
+    catalog = without_deleted_products(ProductCatalog.objects.filter(
         branch__iexact=branch,
         branch_confirmed=True,
-    ).exclude(product_id__in=deleted_product_id_subquery())
+    ))
     since = parse_datetime(str(request.GET.get('since', '')).strip())
     if since is not None and timezone.is_naive(since):
         since = timezone.make_aware(since, timezone.get_current_timezone())
@@ -1950,7 +2000,7 @@ def stock_summary(request):
     else:
         changed_since = since - timedelta(seconds=3)
         removed_product_ids = set(
-            ProductDeletionRequest.objects.exclude(status='restored').values_list('product_id', flat=True)
+            deleted_at_branch(branch).values_list('product_id', flat=True)
         )
         catalog_product_ids = catalog.values_list('product_id', flat=True)
         changed_product_ids = set(catalog.filter(
@@ -2110,9 +2160,7 @@ def product_stock_matrix_data(request):
     if request.method != 'GET':
         return JsonResponse({'status': 'error', 'message': 'Use GET method'}, status=405)
 
-    catalog_rows = list(ProductCatalog.objects.exclude(
-        product_id__in=deleted_product_id_subquery(),
-    ).order_by('updated_at', 'pk').values(
+    catalog_rows = list(without_deleted_products(ProductCatalog.objects.all()).order_by('updated_at', 'pk').values(
         'branch',
         'product_id',
         'product_name',
@@ -2890,9 +2938,9 @@ def publish_branch_stock_snapshot(request):
     snapshots = list({snapshot['product_id']: snapshot for snapshot in snapshots}.values())
     snapshot_ids = [snapshot['product_id'] for snapshot in snapshots]
     with transaction.atomic():
-        deleted_product_ids = set(ProductDeletionRequest.objects.filter(
+        deleted_product_ids = set(deleted_at_branch(branch).filter(
             product_id__in=snapshot_ids,
-        ).exclude(status='restored').values_list('product_id', flat=True))
+        ).values_list('product_id', flat=True))
         existing_products = {
             product.product_id: product
             for product in ProductCatalog.objects.select_for_update().filter(
@@ -3456,7 +3504,12 @@ def rename_product(request):
     if len(product_name) > max_length:
         return JsonResponse({'status': 'error', 'message': f'Product names can be at most {max_length} characters.'}, status=400)
 
-    if ProductDeletionRequest.objects.filter(product_id=product_id).exclude(status='restored').exists():
+    deletions = ProductDeletionRequest.objects.filter(product_id=product_id).exclude(status='restored')
+    if deletions.filter(branch_only=False).exists() or (
+        # Deleted only at a branch with its own products: the others can still be renamed.
+        deletions.exists()
+        and not without_deleted_products(ProductCatalog.objects.filter(product_id=product_id)).exists()
+    ):
         return JsonResponse({'status': 'error', 'message': 'This product is deleted. Restore it before renaming it.'}, status=409)
 
     with transaction.atomic():
@@ -3562,6 +3615,7 @@ def product_rename_rows(renames, now=None):
         current_names.setdefault(item['product_id'], item['pending_product_name'] or item['product_name'])
     deleted_ids = set(ProductDeletionRequest.objects.filter(
         product_id__in={rename.product_id for rename in renames},
+        branch_only=False,
     ).exclude(status='restored').values_list('product_id', flat=True))
     ignored = ignored_rename_branches()
     rows = []
@@ -3960,10 +4014,12 @@ def delete_branch_product(request):
         branch = str(payload.get('branch', '')).strip()
         product_id = int(payload.get('product_id') or 0)
         password = str(payload.get('password', ''))
+        # Preview: say which branches a deletion would reach, and queue nothing.
+        preview = payload.get('preview') is True
     except (TypeError, ValueError, json.JSONDecodeError):
         return JsonResponse({'status': 'error', 'message': 'Branch and product are required.'}, status=400)
 
-    if not password or not request.user.check_password(password):
+    if not preview and (not password or not request.user.check_password(password)):
         return JsonResponse({'status': 'error', 'message': 'Enter your account password to confirm product deletion.'}, status=403)
     if not branch or branch.casefold() == 'main' or product_id <= 0:
         return JsonResponse({'status': 'error', 'message': 'Select a branch product to delete.'}, status=400)
@@ -3978,12 +4034,11 @@ def delete_branch_product(request):
         )
         if product is None:
             return JsonResponse({'status': 'error', 'message': 'The product was not found for this branch.'}, status=404)
-        if ProductDeletionRequest.objects.filter(
-            product_id=product_id,
-            status='pending',
-        ).exists():
+        if deleted_at_branch(product.branch).filter(product_id=product_id, status='pending').exists():
             return JsonResponse({'status': 'error', 'message': 'A deletion for this product is already queued.'}, status=409)
 
+        isolated = isolated_product_branches()
+        branch_only = product.branch.strip().lower() in isolated
         branch_targets = {item.branch for item in branch_products}
         if BRANCH_HEARTBEAT_DB_AVAILABLE:
             try:
@@ -4013,9 +4068,25 @@ def delete_branch_product(request):
             target = str(target).strip()
             if target and target.casefold() not in {'main', 'unknown'} and target.casefold() not in ignored:
                 branches_by_key.setdefault(target.casefold(), target)
-        branches = sorted(branches_by_key.values(), key=str.casefold)
-
         products_by_branch = {item.branch.casefold(): item for item in branch_products}
+        left_alone = []
+        if branch_only:
+            # This branch keeps its own products: nothing is deleted anywhere else.
+            branches_by_key = {product.branch.casefold(): product.branch}
+        else:
+            # A branch that keeps its own products may use this number for another product.
+            for key in [key for key in branches_by_key if key in isolated]:
+                own = products_by_branch.get(key)
+                if own is None or not names_match(own.product_name, product.product_name):
+                    if own is not None:
+                        left_alone.append({'branch': own.branch, 'product_name': own.product_name})
+                    del branches_by_key[key]
+        branches = sorted(branches_by_key.values(), key=str.casefold)
+        if preview:
+            return JsonResponse({
+                'status': 'ok', 'branch_only': branch_only, 'branches': branches, 'left_alone': left_alone,
+            })
+
         deletions = []
         for target_branch in branches:
             if StockTransfer.objects.filter(
@@ -4038,6 +4109,7 @@ def delete_branch_product(request):
                 selling_price=branch_product.selling_price if branch_product else product.selling_price,
                 tax_rate=branch_product.tax_rate if branch_product else product.tax_rate,
                 requested_by=request.user.get_username(),
+                branch_only=branch_only,
             ))
         if not any(item.branch.casefold() == product.branch.casefold() for item in deletions):
             deletions.append(ProductDeletionRequest(
@@ -4049,6 +4121,7 @@ def delete_branch_product(request):
                 selling_price=product.selling_price,
                 tax_rate=product.tax_rate,
                 requested_by=request.user.get_username(),
+                branch_only=branch_only,
             ))
         ProductDeletionRequest.objects.bulk_create(deletions)
 
@@ -4109,6 +4182,15 @@ def complete_branch_product_deletion(request):
                 branch__iexact=deletion.branch,
                 product_id=deletion.product_id,
             ).delete()
+            if deletion.branch_only and not ProductCatalog.objects.exclude(branch__iexact='MAIN').filter(
+                product_id=deletion.product_id,
+            ).exists():
+                # It was this branch's own product: no other branch has it, so Main drops it too.
+                ProductCatalog.objects.filter(
+                    branch__iexact='MAIN',
+                    product_id=deletion.product_id,
+                    product_name__iexact=deletion.product_name,
+                ).delete()
 
     invalidate_product_catalog_cache()
     return JsonResponse({'status': 'ok', 'request_id': deletion.pk, 'deletion_status': deletion.status})
@@ -4180,9 +4262,7 @@ def product_catalog(request):
     if cached_products is not None:
         return JsonResponse({'status': 'ok', 'products': cached_products})
 
-    products = ProductCatalog.objects.filter(branch__iexact=branch or 'MAIN').exclude(
-        product_id__in=deleted_product_id_subquery(),
-    )
+    products = without_deleted_products(ProductCatalog.objects.filter(branch__iexact=branch or 'MAIN'))
     if branch and branch.casefold() != 'main':
         products = products.filter(branch_confirmed=True)
     if query:
@@ -4218,32 +4298,41 @@ def deleted_products(request):
         item for item in ProductDeletionRequest.objects.order_by('-updated_at', '-pk')
         if item.branch.casefold() not in ignored
     ]
+    isolated = isolated_product_branches()
+    # A branch-only deletion is listed by itself: the number can be another product elsewhere.
     deletions_by_product = {}
     for item in deletions:
-        deletions_by_product.setdefault(item.product_id, []).append(item)
+        deletions_by_product.setdefault((item.product_id, deletion_scope(item)), []).append(item)
+    deleted_product_ids = {product_id for product_id, _ in deletions_by_product}
     branch_products = {}
     for product in ProductCatalog.objects.filter(
-        product_id__in=list(deletions_by_product),
+        product_id__in=deleted_product_ids,
     ).exclude(branch__iexact='MAIN'):
         if product.branch.casefold() not in ignored:
             branch_products.setdefault(product.product_id, []).append(product)
     restore_status_by_product = {}
-    for product_id, product_deletions in deletions_by_product.items():
-        branch_catalogs = branch_products.get(product_id, [])
+    for key, product_deletions in deletions_by_product.items():
+        product_id, scope = key
+        deleted_branches = {item.branch.strip().casefold() for item in product_deletions}
+        branch_catalogs = [
+            product for product in branch_products.get(product_id, [])
+            if product.branch.strip().casefold() in deleted_branches
+            or (not scope and product.branch.strip().lower() not in isolated)
+        ]
         if any(product.pending_product_creation for product in branch_catalogs):
-            restore_status_by_product[product_id] = 'queued'
+            restore_status_by_product[key] = 'queued'
         elif any(item.status == 'restored' for item in product_deletions) and branch_catalogs and all(
             product.branch_confirmed for product in branch_catalogs
         ):
-            restore_status_by_product[product_id] = 'restored'
+            restore_status_by_product[key] = 'restored'
         elif any(item.status == 'restored' for item in product_deletions):
-            restore_status_by_product[product_id] = 'waiting'
+            restore_status_by_product[key] = 'waiting'
         else:
-            restore_status_by_product[product_id] = 'not_restored'
+            restore_status_by_product[key] = 'not_restored'
     kept_off = {
         (branch.strip().casefold(), product_id)
         for branch, product_id in BranchProductRemoval.objects.filter(
-            product_id__in=list(deletions_by_product),
+            product_id__in=deleted_product_ids,
         ).values_list('branch', 'product_id')
     }
     products = []
@@ -4253,7 +4342,8 @@ def deleted_products(request):
             'kept_off': (item.branch.strip().casefold(), item.product_id) in kept_off,
             'product_id': item.product_id,
             'product_name': item.product_name,
-            'restore_status': restore_status_by_product[item.product_id],
+            'scope': deletion_scope(item),
+            'restore_status': restore_status_by_product[(item.product_id, deletion_scope(item))],
             'deleted_by': item.requested_by,
             'deleted_at': item.updated_at.isoformat(),
             'status': item.status,
@@ -4267,14 +4357,11 @@ def deleted_products(request):
 
 def deleted_products_still_active():
     """Deleted products that a branch POS still reports as active, grouped by product."""
-    deleted_ids = set(
-        ProductDeletionRequest.objects.exclude(status='restored').values_list('product_id', flat=True)
-    )
     ignored = ignored_rename_branches()
-    sightings = [
-        item for item in DeletedProductSighting.objects.filter(product_id__in=deleted_ids)
+    sightings = sightings_still_deleted(
+        item for item in DeletedProductSighting.objects.all()
         if item.branch.casefold() not in ignored
-    ]
+    )
     pending = {
         (branch.casefold(), product_id)
         for branch, product_id in ProductDeletionRequest.objects.filter(
@@ -4292,8 +4379,11 @@ def deleted_products_still_active():
         requests_at_branch.setdefault(key, []).append(item)
     grouped = {}
     for sighting in sorted(sightings, key=lambda item: (item.product_name.casefold(), item.product_id, item.branch.casefold())):
-        entry = grouped.setdefault(sighting.product_id, {
+        latest = latest_at_branch.get((sighting.branch.casefold(), sighting.product_id))
+        scope = deletion_scope(latest) if latest else ''
+        entry = grouped.setdefault((sighting.product_id, scope), {
             'product_id': sighting.product_id,
+            'scope': scope,
             'product_name': sighting.product_name,
             'branches': [],
         })
@@ -4324,6 +4414,7 @@ def delete_product_at_remaining_branches(request):
             raise ValueError
         product_id = int(payload.get('product_id') or 0)
         password = str(payload.get('password', ''))
+        scope = str(payload.get('scope') or '').strip().casefold()
     except (TypeError, ValueError, json.JSONDecodeError):
         return JsonResponse({'status': 'error', 'message': 'A valid product ID is required.'}, status=400)
 
@@ -4336,13 +4427,16 @@ def delete_product_at_remaining_branches(request):
         deletions = list(ProductDeletionRequest.objects.select_for_update().filter(
             product_id=product_id,
         ).exclude(status='restored').order_by('-updated_at', '-pk'))
+        own_scopes = {deletion_scope(item) for item in deletions} - {''}
+        deletions = [item for item in deletions if deletion_scope(item) == scope]
         if not deletions:
             return JsonResponse({'status': 'error', 'message': 'This product is not deleted.'}, status=409)
         ignored = ignored_rename_branches()
-        sightings = [
+        sightings = sightings_still_deleted(
             item for item in DeletedProductSighting.objects.filter(product_id=product_id).order_by('branch')
             if item.branch.casefold() not in ignored
-        ]
+            and (item.branch.strip().casefold() == scope if scope else item.branch.strip().casefold() not in own_scopes)
+        )
         if not sightings:
             return JsonResponse({'status': 'error', 'message': 'No branch still has this product active.'}, status=404)
 
@@ -4368,6 +4462,7 @@ def delete_product_at_remaining_branches(request):
                 selling_price=first_known('selling_price'),
                 tax_rate=first_known('tax_rate'),
                 requested_by=request.user.get_username(),
+                branch_only=bool(scope),
             )
             queued.append(sighting.branch)
 
@@ -4401,6 +4496,13 @@ def restore_product_at_branches(product_id, wanted, username):
         unknown = [name for name in wanted if name.casefold() not in latest]
         if unknown:
             return JsonResponse({'status': 'error', 'message': f"This product was not deleted at: {', '.join(unknown)}."}, status=400)
+        # A branch-only deletion stands by itself: restoring another branch does not touch it,
+        # and restoring it does not touch the product with this number elsewhere.
+        only_own = all(latest[key].branch_only for key in wanted_keys)
+        latest = {
+            key: item for key, item in latest.items()
+            if key in wanted_keys or (not only_own and not item.branch_only)
+        }
         unnamed = [latest[key].branch for key in wanted_keys if not latest[key].product_name.strip()]
         if unnamed:
             return JsonResponse({'status': 'error', 'message': f"Product details are unavailable for: {', '.join(unnamed)}."}, status=409)
@@ -4420,6 +4522,8 @@ def restore_product_at_branches(product_id, wanted, username):
             )
             removal = removals.get(key)
             if key in wanted_keys:
+                if deletion.status == 'restored' and removal is None and catalog.filter(branch_confirmed=True).exists():
+                    continue  # already back in use at this branch
                 product = catalog.first() or ProductCatalog(branch=deletion.branch, product_id=product_id, available_quantity=0)
                 product.product_name = deletion.product_name
                 product.product_code = deletion.product_code
@@ -4448,8 +4552,11 @@ def restore_product_at_branches(product_id, wanted, username):
             removal.save()
             catalog.delete()
 
-        DeletedProductSighting.objects.filter(product_id=product_id).delete()
-        ProductDeletionRequest.objects.filter(product_id=product_id).exclude(status='restored').update(
+        handled = Q()
+        for item in latest.values():
+            handled |= Q(branch__iexact=item.branch)
+        DeletedProductSighting.objects.filter(handled, product_id=product_id).delete()
+        ProductDeletionRequest.objects.filter(handled, product_id=product_id).exclude(status='restored').update(
             status='restored', error='', updated_at=timezone.now(),
         )
 
@@ -4489,7 +4596,10 @@ def restore_deleted_product(request):
         return restore_product_at_branches(product_id, wanted, request.user.get_username())
 
     with transaction.atomic():
-        deletions = list(ProductDeletionRequest.objects.select_for_update().filter(product_id=product_id))
+        # Products deleted at one branch only come back through "branches".
+        deletions = list(ProductDeletionRequest.objects.select_for_update().filter(
+            product_id=product_id, branch_only=False,
+        ))
         if not deletions:
             return JsonResponse({'status': 'error', 'message': 'No deletion history was found for this product.'}, status=404)
 
@@ -4530,6 +4640,16 @@ def restore_deleted_product(request):
             target = str(target).strip()
             if target and target.casefold() not in {'main', 'unknown'}:
                 branches_by_key.setdefault(target.casefold(), target)
+        # A branch that keeps its own products gets it back only if it was this product there.
+        not_here = Q(pk__in=[])
+        for key in isolated_product_branches():
+            own_names = [item.product_name for item in deletions if item.branch.strip().lower() == key]
+            own_names += ProductCatalog.objects.filter(
+                branch__iexact=key, product_id=product_id,
+            ).values_list('product_name', flat=True)
+            if not own_names or not all(names_match(name, product_name) for name in own_names):
+                branches_by_key.pop(key, None)
+                not_here |= Q(branch__iexact=key)
         branches = sorted(branches_by_key.values(), key=str.casefold)
 
         ProductCatalog.objects.update_or_create(
@@ -4580,9 +4700,9 @@ def restore_deleted_product(request):
             ])
 
         # Restored everywhere: no branch is kept off it any more.
-        BranchProductRemoval.objects.filter(product_id=product_id).delete()
-        DeletedProductSighting.objects.filter(product_id=product_id).delete()
-        ProductDeletionRequest.objects.filter(product_id=product_id).update(
+        BranchProductRemoval.objects.filter(product_id=product_id).exclude(not_here).delete()
+        DeletedProductSighting.objects.filter(product_id=product_id).exclude(not_here).delete()
+        ProductDeletionRequest.objects.filter(product_id=product_id, branch_only=False).exclude(not_here).update(
             status='restored',
             error='',
             product_name=product_name,
@@ -4618,13 +4738,11 @@ def product_sync_inbox(request):
         return JsonResponse({'status': 'error', 'message': 'Use GET method'}, status=405)
 
     server_time = timezone.now()
-    products = ProductCatalog.objects.exclude(
+    products = without_deleted_products(ProductCatalog.objects.exclude(
         branch__iexact='MAIN',
     ).filter(
         branch_confirmed=True,
-    ).exclude(
-        product_id__in=deleted_product_id_subquery(),
-    )
+    ))
     since = parse_datetime(str(request.GET.get('since', '')).strip())
     full_snapshot = since is None
     if not full_snapshot:
@@ -4672,9 +4790,7 @@ def shared_product_catalog(request):
     full_snapshot = since is None
     isolated = isolated_product_branches()
     requesting_branch = str(request.GET.get('branch', '')).strip().lower()
-    products = ProductCatalog.objects.filter(branch_confirmed=True).exclude(
-        product_id__in=deleted_product_id_subquery(),
-    )
+    products = without_deleted_products(ProductCatalog.objects.filter(branch_confirmed=True))
     if requesting_branch and requesting_branch in isolated:
         # A branch that keeps its own products gets only those, so website changes
         # to them (tax rate, name, cost) still reach it, but nothing from other branches.
@@ -4682,9 +4798,11 @@ def shared_product_catalog(request):
         # branch POS overwrites its tax with what it is sent, so never send that 0 back.
         products = products.filter(branch__iexact=requesting_branch).exclude(tax_rate=0)
     else:
-        products = products.exclude(
-            product_id__in=BranchProductRemoval.objects.order_by().values('product_id'),
-        )
+        # A removal at a branch with its own numbering says nothing about this catalog.
+        removals = BranchProductRemoval.objects.order_by()
+        for isolated_branch in isolated:
+            removals = removals.exclude(branch__iexact=isolated_branch)
+        products = products.exclude(product_id__in=removals.values('product_id'))
         for isolated_branch in isolated:
             products = products.exclude(branch__iexact=isolated_branch)
     products = products.order_by(
@@ -4804,10 +4922,11 @@ def publish_product_catalog(request):
             updated_at=timezone.now(),
         ))
 
-    deleted_ids = set(ProductDeletionRequest.objects.exclude(status='restored').filter(
-        product_id__in={row.product_id for row in catalog_rows},
-    ).values_list('product_id', flat=True))
-    catalog_rows = [row for row in catalog_rows if row.product_id not in deleted_ids]
+    deleted_ids = {
+        row_branch: set(deleted_at_branch(row_branch).values_list('product_id', flat=True))
+        for row_branch in {row.branch for row in catalog_rows}
+    }
+    catalog_rows = [row for row in catalog_rows if row.product_id not in deleted_ids[row.branch]]
     received_count = len(catalog_rows)
 
     # Skip rows whose stored values are already identical. Re-upserting them only

@@ -1703,12 +1703,12 @@
       const branch = selectedBranch.value;
       if (!product || !branch) return;
       pendingProductDeletion = { product, branch, button: deleteButton };
-      productDeleteDescription.textContent = `Delete ${product.product_name} (Product ID ${product.product_id}) from all branches? Historical sales will be kept.`;
       productDeletePassword.value = '';
       productDeleteStatus.className = 'notice';
       productDeleteStatus.textContent = '';
       productDeleteDialog.showModal();
       productDeletePassword.focus();
+      void describeProductDeletion(product, branch);
       return;
     }
     if (!event.target.closest('[data-product-select]')) return;
@@ -1729,6 +1729,30 @@
     context: () => selectedProductMovement?.branch || '',
   });
   productMovementClose.addEventListener('click', () => productMovementDialog.close());
+  // Ask the website which branches this reaches: one that keeps its own products is deleted by itself.
+  async function describeProductDeletion(product, branch) {
+    const submitButton = productDeleteForm.querySelector('button[type="submit"]');
+    const name = `${product.product_name} (Product ID ${product.product_id})`;
+    const current = () => pendingProductDeletion?.product === product && pendingProductDeletion.branch === branch;
+    submitButton.disabled = true;
+    productDeleteDescription.textContent = `Checking which branches have ${name}...`;
+    try {
+      const response = await fetch('/api/products/delete/', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ branch, product_id:product.product_id, preview:true }) });
+      const data = await response.json().catch(() => ({}));
+      if (!current()) return;
+      if (!response.ok) throw new Error(data.message || 'The branches could not be checked. Close this and try again.');
+      const others = data.left_alone.map(item => `${item.branch} uses this number for ${item.product_name}, which stays.`).join(' ');
+      productDeleteDescription.textContent = data.branch_only
+        ? `Delete ${name} at ${branch} only? Other branches are not changed. Historical sales will be kept.`
+        : `Delete ${name} at ${data.branches.length === 1 ? 'this branch' : `these ${data.branches.length} branches`}: ${data.branches.join(', ')}? ${others ? others + ' ' : ''}Historical sales will be kept.`;
+      submitButton.disabled = false;
+    } catch (error) {
+      if (!current()) return;
+      productDeleteDescription.textContent = `Delete ${name}`;
+      productDeleteStatus.className = 'notice error';
+      productDeleteStatus.textContent = error.message;
+    }
+  }
   productDeleteCancel.addEventListener('click', () => productDeleteDialog.close());
   productDeleteForm.addEventListener('submit', async event => {
     event.preventDefault();

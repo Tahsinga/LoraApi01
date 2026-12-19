@@ -217,6 +217,8 @@ class ProductDeletionRequest(models.Model):
 	requested_by = models.CharField(max_length=255, blank=True, default='')
 	status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='pending')
 	error = models.TextField(blank=True, default='')
+	# On: deleted at this branch only (it keeps its own products, with its own numbering).
+	branch_only = models.BooleanField(default=False)
 	requested_at = models.DateTimeField(auto_now_add=True)
 	updated_at = models.DateTimeField(auto_now=True)
 

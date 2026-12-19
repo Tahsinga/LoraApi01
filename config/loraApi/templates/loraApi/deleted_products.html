@@ -222,13 +222,15 @@
   }
   const matches = (values, query) => !query || values.some(value => String(value ?? '').toLowerCase().includes(query));
 
+  // A product deleted at one branch only is listed apart from the same number elsewhere.
+  const productKey = item => `${item.product_id}|${item.scope || ''}`;
   // One entry per product: latest request per branch (the API returns newest first).
   function groupedProducts() {
-    const activeIds = new Set(stillActiveProducts.map(product => String(product.product_id)));
+    const activeIds = new Set(stillActiveProducts.map(productKey));
     const groups = new Map();
     for (const row of deletionRows) {
-      const id = String(row.product_id);
-      if (!groups.has(id)) groups.set(id, { product_id:row.product_id, product_name:row.product_name, restore_status:row.restore_status, branches:new Map(), deleted_by:row.deleted_by, deleted_at:row.deleted_at });
+      const id = productKey(row);
+      if (!groups.has(id)) groups.set(id, { product_id:row.product_id, scope:row.scope, product_name:row.product_name, restore_status:row.restore_status, branches:new Map(), deleted_by:row.deleted_by, deleted_at:row.deleted_at });
       const group = groups.get(id);
       const key = String(row.branch).toLowerCase();
       if (!group.branches.has(key)) group.branches.set(key, row);
@@ -240,7 +242,7 @@
       const statuses = new Set(branches.map(branch => branch.status || 'completed'));
       let state = statuses.has('pending') ? 'syncing' : 'done';
       if (statuses.has('restored') && !statuses.has('pending')) state = 'restored';
-      if (activeIds.has(String(group.product_id))) state = 'active';
+      if (activeIds.has(productKey(group))) state = 'active';
       return { ...group, branches, state };
     });
   }
@@ -268,8 +270,8 @@
         ? `<span class="transfer-status failed">${needsPerson.length} need${needsPerson.length === 1 ? 's' : ''} you</span>`
         : pending ? '<span class="transfer-status pending">Deleting automatically</span>' : '<span class="transfer-status pending">Will retry automatically</span>';
       const errors = product.branches.filter(branch => branch.deletion_failed && branch.error).map(branch => `<div class="error-note">${escapeHtml(branch.branch)}: ${escapeHtml(branch.error)}</div>`).join('');
-      const deleteButton = needsPerson.length ? `<button class="row-button danger" type="button" data-delete-again="${productId}">Retry at ${needsPerson.length === 1 ? escapeHtml(needsPerson[0].branch) : 'these branches'}</button>` : '';
-      return `<tr><td><div class="product-name">${highlight(product.product_name, query)}</div><div class="product-id">ID ${highlight(product.product_id, query)}</div></td><td><div class="tags">${tags}</div>${errors}</td><td>${status}</td><td>${deleteButton}<button class="row-button" type="button" data-restore-product="${productId}">Restore...</button></td></tr>`;
+      const deleteButton = needsPerson.length ? `<button class="row-button danger" type="button" data-delete-again="${escapeHtml(productKey(product))}">Retry at ${needsPerson.length === 1 ? escapeHtml(needsPerson[0].branch) : 'these branches'}</button>` : '';
+      return `<tr><td><div class="product-name">${highlight(product.product_name, query)}</div><div class="product-id">ID ${highlight(product.product_id, query)}</div></td><td><div class="tags">${tags}</div>${errors}</td><td>${status}</td><td>${deleteButton}<button class="row-button" type="button" data-restore-product="${escapeHtml(productKey(product))}">Restore...</button></td></tr>`;
     }).join('')}</tbody></table>`;
   }
 
@@ -304,7 +306,7 @@
       const restoredAt = product.branches.filter(branch => branch.status === 'restored' && !branch.kept_off).map(branch => branch.branch);
       const restoreCell = product.restore_status === 'restored' ? `<span class="transfer-status">Restored</span>${keptOff ? `<div class="progress">Only at ${escapeHtml(restoredAt.join(', '))}</div>` : ''}`
         : product.restore_status === 'queued' || product.restore_status === 'waiting' ? '<span class="restore-state">Waiting for branch sync</span>'
-        : `<button class="row-button" type="button" data-restore-product="${escapeHtml(productId)}" aria-label="Restore ${escapeHtml(product.product_name)}">Restore...</button>`;
+        : `<button class="row-button" type="button" data-restore-product="${escapeHtml(productKey(product))}" aria-label="Restore ${escapeHtml(product.product_name)}">Restore...</button>`;
       return `<tr>
         <td><div class="product-name">${highlight(product.product_name, query)}</div><div class="product-id">ID ${highlight(productId, query)}</div></td>
         <td><div class="tags">${tags}</div><div class="progress">Removed at ${done} of ${total} branch${total === 1 ? '' : 'es'}</div><div class="bar"><span style="width:${total ? Math.round(done / total * 100) : 0}%"></span></div></td>
@@ -318,7 +320,7 @@
   }
 
   function openDeleteAgain(button) {
-    const product = stillActiveProducts.find(item => String(item.product_id) === button.dataset.deleteAgain);
+    const product = stillActiveProducts.find(item => productKey(item) === button.dataset.deleteAgain);
     if (!product) return;
     pendingDeleteAgain = { product, button };
     const branches = product.branches.filter(branch => !branch.deletion_pending).map(branch => branch.branch);
@@ -340,7 +342,7 @@
     deleteAgainStatus.className = 'notice';
     deleteAgainStatus.textContent = 'Queueing deletion...';
     try {
-      const response = await fetch('/api/products/deleted/delete-again/', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ product_id:product.product_id, password:deleteAgainPassword.value }) });
+      const response = await fetch('/api/products/deleted/delete-again/', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ product_id:product.product_id, scope:product.scope || '', password:deleteAgainPassword.value }) });
       const data = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(data.message || 'The deletion could not be queued.');
       deleteAgainDialog.close();
@@ -375,7 +377,7 @@
     restoreAll.textContent = ticked.length === restoreBoxes().length ? 'Untick all' : 'Tick all';
   }
   function openRestore(button) {
-    const product = groupedProducts().find(item => String(item.product_id) === button.dataset.restoreProduct);
+    const product = groupedProducts().find(item => productKey(item) === button.dataset.restoreProduct);
     if (!product) return;
     restoringId = product.product_id;
     // The same ID can be a different product at a branch with its own numbering.
