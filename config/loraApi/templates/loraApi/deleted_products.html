@@ -100,6 +100,16 @@
     .product-delete-actions { display:flex; justify-content:flex-end; gap:8px; }
     .product-delete-actions button { margin:0; padding:11px 14px; color:#fff; background:#9c352b; border:0; border-radius:2px; cursor:pointer; font:700 10px Arial,sans-serif; letter-spacing:1.3px; text-transform:uppercase; }
     .product-delete-actions .product-delete-cancel { color:var(--ink); background:#e8eeea; }
+    .product-delete-dialog .restore-list { display:grid; gap:0; max-height:46vh; overflow-y:auto; border:1px solid var(--line); }
+    .product-delete-dialog .restore-list label { display:flex; flex-direction:row; align-items:center; gap:10px; padding:10px 12px; border-bottom:1px solid var(--line); cursor:pointer; letter-spacing:0; text-transform:none; font:12px Arial,sans-serif; }
+    .product-delete-dialog .restore-list label:last-child { border-bottom:0; }
+    .product-delete-dialog .restore-list label:hover { background:#f6faf8; }
+    .product-delete-dialog .restore-list input { width:17px; height:17px; padding:0; flex:none; accent-color:var(--teal); }
+    .product-delete-dialog .restore-list small { display:block; margin-top:2px; color:var(--muted); }
+    .product-delete-dialog .restore-list small.other { color:#a53b2e; font-weight:700; }
+    .product-delete-actions .restore-submit { background:var(--teal); }
+    .product-delete-actions button:disabled { opacity:.5; cursor:not-allowed; }
+    .tick-all { justify-self:start; padding:0; color:var(--teal-dark); background:none; border:0; cursor:pointer; font:700 11px Arial,sans-serif; text-decoration:underline; }
     .notice { min-height:0; font:11px/1.4 Arial,sans-serif; }
     .notice.error { color:#a53b2e; }
 
@@ -142,7 +152,7 @@
 
       <div class="panel attention" id="still-active-panel" hidden>
         <div class="browser-heading">
-          <div><h2>Still on branch POS</h2><p class="sub">Deleted on the website, but these branches still had them active in Quantum. The deletion is re-sent automatically; a branch only needs you if its deletion failed. Restore a product to show it on every branch again.</p></div>
+          <div><h2>Still on branch POS</h2><p class="sub">Deleted on the website, but these branches still had them active in Quantum. The deletion is re-sent automatically; a branch only needs you if its deletion failed. Use Restore to choose which branches should have it again.</p></div>
           <div class="browser-actions"><span id="still-active-status" class="catalog-status"></span></div>
         </div>
         <div class="stock-table-wrap" id="still-active"></div>
@@ -167,6 +177,17 @@
     <label>Your account password<input id="delete-again-password" type="password" autocomplete="current-password" required></label>
     <div class="product-delete-actions"><button id="delete-again-cancel" class="product-delete-cancel" type="button">Cancel</button><button type="submit">Delete product</button></div>
     <p id="delete-again-status" class="notice" role="status"></p>
+  </form>
+</dialog>
+
+<dialog id="restore-dialog" class="product-delete-dialog" aria-labelledby="restore-title">
+  <form id="restore-form">
+    <h2 id="restore-title">Restore product</h2>
+    <p class="sub">Tick the branches that should sell it again. It stays removed at the others.</p>
+    <button id="restore-all" class="tick-all" type="button">Tick all</button>
+    <div id="restore-list" class="restore-list"></div>
+    <div class="product-delete-actions"><button id="restore-cancel" class="product-delete-cancel" type="button">Cancel</button><button id="restore-submit" class="restore-submit" type="submit" disabled>Restore</button></div>
+    <p id="restore-status" class="notice" role="status"></p>
   </form>
 </dialog>
 
@@ -248,7 +269,7 @@
         : pending ? '<span class="transfer-status pending">Deleting automatically</span>' : '<span class="transfer-status pending">Will retry automatically</span>';
       const errors = product.branches.filter(branch => branch.deletion_failed && branch.error).map(branch => `<div class="error-note">${escapeHtml(branch.branch)}: ${escapeHtml(branch.error)}</div>`).join('');
       const deleteButton = needsPerson.length ? `<button class="row-button danger" type="button" data-delete-again="${productId}">Retry at ${needsPerson.length === 1 ? escapeHtml(needsPerson[0].branch) : 'these branches'}</button>` : '';
-      return `<tr><td><div class="product-name">${highlight(product.product_name, query)}</div><div class="product-id">ID ${highlight(product.product_id, query)}</div></td><td><div class="tags">${tags}</div>${errors}</td><td>${status}</td><td>${deleteButton}<button class="row-button" type="button" data-restore-product="${productId}">Restore everywhere</button></td></tr>`;
+      return `<tr><td><div class="product-name">${highlight(product.product_name, query)}</div><div class="product-id">ID ${highlight(product.product_id, query)}</div></td><td><div class="tags">${tags}</div>${errors}</td><td>${status}</td><td>${deleteButton}<button class="row-button" type="button" data-restore-product="${productId}">Restore...</button></td></tr>`;
     }).join('')}</tbody></table>`;
   }
 
@@ -270,18 +291,20 @@
     }
     historyElement.innerHTML = `<table class="stock-table"><thead><tr><th style="width:26%">Product</th><th>Sync status by branch</th><th>Deleted by</th><th>Requested at</th><th>Restore</th></tr></thead><tbody>${products.map(product => {
       const productId = String(product.product_id);
-      const done = product.branches.filter(branch => (branch.status || 'completed') === 'completed').length;
+      const done = product.branches.filter(branch => branch.kept_off || (branch.status || 'completed') === 'completed').length;
       const total = product.branches.length;
       const tags = product.branches.map(branch => {
-        const status = branch.status || 'completed';
+        const status = branch.kept_off ? 'completed' : branch.status || 'completed';
         const url = new URL('/stock/movements/history/', window.location.origin);
         url.searchParams.set('branch', branch.branch); url.searchParams.set('product_id', branch.product_id); url.searchParams.set('product_name', branch.product_name);
         const auto = branch.deleted_by === 'auto-sync' ? ' <small>auto</small>' : '';
-        return `<a class="tag ${status === 'completed' || status === 'restored' ? '' : escapeHtml(status)}" href="${escapeHtml(url.toString())}" title="${escapeHtml(`${STATUS_LABEL[status] || status} · ${formatDate(branch.deleted_at)}${branch.deleted_by ? ' · ' + branch.deleted_by : ''} · open Movements`)}">${highlight(branch.branch, query)}${auto}</a>`;
+        return `<a class="tag ${branch.kept_off ? 'waiting' : status === 'completed' || status === 'restored' ? '' : escapeHtml(status)}" href="${escapeHtml(url.toString())}" title="${escapeHtml(`${STATUS_LABEL[status] || status} · ${formatDate(branch.deleted_at)}${branch.deleted_by ? ' · ' + branch.deleted_by : ''} · open Movements`)}">${highlight(branch.branch, query)}${auto}</a>`;
       }).join('');
-      const restoreCell = product.restore_status === 'restored' ? '<span class="transfer-status">Restored</span>'
+      const keptOff = product.branches.filter(branch => branch.kept_off).length;
+      const restoredAt = product.branches.filter(branch => branch.status === 'restored' && !branch.kept_off).map(branch => branch.branch);
+      const restoreCell = product.restore_status === 'restored' ? `<span class="transfer-status">Restored</span>${keptOff ? `<div class="progress">Only at ${escapeHtml(restoredAt.join(', '))}</div>` : ''}`
         : product.restore_status === 'queued' || product.restore_status === 'waiting' ? '<span class="restore-state">Waiting for branch sync</span>'
-        : `<button class="row-button" type="button" data-restore-product="${escapeHtml(productId)}" aria-label="Restore ${escapeHtml(product.product_name)} to all branches">Restore everywhere</button>`;
+        : `<button class="row-button" type="button" data-restore-product="${escapeHtml(productId)}" aria-label="Restore ${escapeHtml(product.product_name)}">Restore...</button>`;
       return `<tr>
         <td><div class="product-name">${highlight(product.product_name, query)}</div><div class="product-id">ID ${highlight(productId, query)}</div></td>
         <td><div class="tags">${tags}</div><div class="progress">Removed at ${done} of ${total} branch${total === 1 ? '' : 'es'}</div><div class="bar"><span style="width:${total ? Math.round(done / total * 100) : 0}%"></span></div></td>
@@ -336,25 +359,66 @@
     }
   });
 
-  async function restoreProduct(button) {
-    button.disabled = true;
-    statusElement.className = 'catalog-status';
-    statusElement.textContent = 'Queueing product restoration for all branches...';
+  const restoreDialog = document.querySelector('#restore-dialog');
+  const restoreForm = document.querySelector('#restore-form');
+  const restoreList = document.querySelector('#restore-list');
+  const restoreSubmit = document.querySelector('#restore-submit');
+  const restoreStatus = document.querySelector('#restore-status');
+  const restoreAll = document.querySelector('#restore-all');
+  const restoreBoxes = () => [...restoreList.querySelectorAll('input')];
+  let restoringId = null;
+
+  function updateRestoreButton() {
+    const ticked = restoreBoxes().filter(box => box.checked);
+    restoreSubmit.disabled = !ticked.length;
+    restoreSubmit.textContent = ticked.length === 1 ? `Restore at ${ticked[0].value} only` : ticked.length ? `Restore at ${ticked.length} branches` : 'Restore';
+    restoreAll.textContent = ticked.length === restoreBoxes().length ? 'Untick all' : 'Tick all';
+  }
+  function openRestore(button) {
+    const product = groupedProducts().find(item => String(item.product_id) === button.dataset.restoreProduct);
+    if (!product) return;
+    restoringId = product.product_id;
+    // The same ID can be a different product at a branch with its own numbering.
+    const names = product.branches.map(branch => String(branch.product_name || '').trim());
+    const mixed = new Set(names.map(name => name.toLowerCase())).size > 1;
+    document.querySelector('#restore-title').textContent = mixed ? `Restore product ${product.product_id}` : `Restore ${product.product_name}`;
+    restoreList.innerHTML = product.branches.map((branch, index) => `<label><input type="checkbox" value="${escapeHtml(branch.branch)}"><span>${escapeHtml(branch.branch)}${mixed ? `<small class="other">${escapeHtml(names[index])}</small>` : ''}</span></label>`).join('');
+    restoreStatus.textContent = mixed ? 'This number is not the same product at every branch. Check the name under each branch.' : '';
+    restoreStatus.className = 'notice';
+    updateRestoreButton();
+    restoreDialog.showModal();
+  }
+  restoreList.addEventListener('change', updateRestoreButton);
+  restoreAll.addEventListener('click', () => {
+    const tick = restoreBoxes().some(box => !box.checked);
+    restoreBoxes().forEach(box => { box.checked = tick; });
+    updateRestoreButton();
+  });
+  document.querySelector('#restore-cancel').addEventListener('click', () => restoreDialog.close());
+  restoreForm.addEventListener('submit', async event => {
+    event.preventDefault();
+    const branches = restoreBoxes().filter(box => box.checked).map(box => box.value);
+    if (!branches.length) return;
+    restoreSubmit.disabled = true;
+    restoreStatus.className = 'notice';
+    restoreStatus.textContent = 'Queueing restore...';
     try {
-      const response = await fetch('/api/products/restore/', { method:'POST', headers:{ 'Content-Type':'application/json' }, body:JSON.stringify({ product_id: button.dataset.restoreProduct }) });
+      const response = await fetch('/api/products/restore/', { method:'POST', headers:{ 'Content-Type':'application/json' }, body:JSON.stringify({ product_id:restoringId, branches }) });
       const data = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(data.message || 'The product could not be restored.');
-      statusElement.textContent = `Restore queued for ${data.queued_branches} branch${data.queued_branches === 1 ? '' : 'es'}. Offline branches will restore it when they sync.`;
+      restoreDialog.close();
+      statusElement.className = 'catalog-status';
+      statusElement.textContent = `Restore queued for ${data.product_name} at ${data.branches.join(', ')}. It comes back on the next sync.`;
       await loadDeletionHistory(true);
     } catch (error) {
-      statusElement.className = 'catalog-status error';
-      statusElement.textContent = error.message;
-      button.disabled = false;
+      restoreStatus.className = 'notice error';
+      restoreStatus.textContent = error.message;
+      restoreSubmit.disabled = false;
     }
-  }
+  });
   document.addEventListener('click', event => {
     const restore = event.target.closest('[data-restore-product]');
-    if (restore) { restoreProduct(restore); return; }
+    if (restore) { openRestore(restore); return; }
     const again = event.target.closest('[data-delete-again]');
     if (again) openDeleteAgain(again);
   });
@@ -390,7 +454,7 @@
     renderHistory();
   }));
   document.addEventListener('keydown', event => {
-    if (event.key === '/' && document.activeElement !== searchInput && !deleteAgainDialog.open) { event.preventDefault(); searchInput.focus(); }
+    if (event.key === '/' && document.activeElement !== searchInput && !deleteAgainDialog.open && !restoreDialog.open) { event.preventDefault(); searchInput.focus(); }
   });
   loadDeletionHistory(true);
   window.setInterval(loadDeletionHistory, 30000);

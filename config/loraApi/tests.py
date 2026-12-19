@@ -342,7 +342,7 @@ class ProductDeletionTests(TestCase):
 		)
 		self.assertContains(page, 'Sync status')
 		self.assertContains(page, 'Movements')
-		self.assertContains(page, 'Restore everywhere')
+		self.assertContains(page, 'Tick the branches that should sell it again.')
 
 	def test_deleted_products_api_returns_every_deleted_product(self):
 		ProductDeletionRequest.objects.bulk_create([
@@ -4165,3 +4165,81 @@ class BranchProductSharingTests(TestCase):
 		self.assertEqual(settings['GWERU']['removals'], {'pending': 0, 'completed': 2, 'failed': 0})
 		self.assertFalse(settings['GWERU']['share_products'])
 		self.assertTrue(settings['COMPLEX']['share_products'])
+
+class RestoreAtChosenBranchesTests(TestCase):
+    def setUp(self):
+        user = get_user_model().objects.create_user(username='restore-user', password='RestorePass4182!')
+        self.client.force_login(user)
+        BranchVisibility.objects.create(branch='MVUMA', share_products=False)
+        ProductCatalog.objects.create(branch='MAIN', product_id=900, product_name='EGG CRATES', branch_confirmed=True)
+        for branch, name, status in (
+            ('MVUMA', 'EGG CRATES', 'completed'),
+            ('WEST', 'EGG CRATES', 'completed'),
+            ('SISK', 'EGG CRATES', 'pending'),
+            ('GWERU', 'GWERU SOAP', 'completed'),
+        ):
+            ProductDeletionRequest.objects.create(
+                branch=branch, product_id=900, product_name=name, selling_price=Decimal('4.00'),
+                tax_rate=Decimal('15.5'), status=status,
+            )
+
+    def post(self, path, body):
+        return self.client.post(path, data=json.dumps(body), content_type='application/json')
+
+    def restore(self, branches):
+        return self.post('/api/products/restore/', {'product_id': 900, 'branches': branches})
+
+    def sync(self, branch):
+        return self.client.get(f'/api/branch-sync/?branch={branch}').json()
+
+    def shared(self, branch):
+        return [item['product_id'] for item in self.client.get(f'/api/products/shared/?branch={branch}').json()['products']]
+
+    def test_only_the_chosen_branch_gets_it_back(self):
+        response = self.restore(['mvuma'])
+        self.assertEqual(response.status_code, 202, response.content)
+        self.assertEqual(response.json()['branches'], ['MVUMA'])
+
+        creations = self.sync('MVUMA')['pending_product_creations']
+        self.assertEqual([(item['product_id'], item['product_name']) for item in creations], [(900, 'EGG CRATES')])
+        for branch in ('WEST', 'SISK', 'GWERU'):
+            self.assertEqual(self.sync(branch)['pending_product_creations'], [])
+        done = self.post('/api/products/create/complete/', {'branch': 'MVUMA', 'product_id': 900, 'success': True})
+        self.assertEqual(done.status_code, 200)
+
+        self.assertEqual(self.shared('MVUMA'), [900])
+        self.assertEqual(self.shared('WEST'), [])
+        self.assertEqual(self.client.get('/api/products/shared/').json()['products'], [])
+        rows = {row['branch']: row for row in self.client.get('/api/products/deleted/').json()['products']}
+        self.assertFalse(rows['MVUMA']['kept_off'])
+        self.assertTrue(rows['WEST']['kept_off'])
+        self.assertEqual(rows['MVUMA']['restore_status'], 'restored')
+
+    def test_branch_that_had_not_deleted_it_yet_still_does(self):
+        self.restore(['MVUMA'])
+        pending = self.sync('SISK')['pending_product_deletions']
+        self.assertEqual([item['product_id'] for item in pending], [900])
+        self.assertEqual(self.sync('WEST')['pending_product_deletions'], [])
+        self.assertEqual(self.sync('MVUMA')['pending_product_deletions'], [])
+
+    def test_each_branch_gets_back_its_own_product(self):
+        self.restore(['MVUMA', 'GWERU'])
+        self.assertEqual(self.sync('GWERU')['pending_product_creations'][0]['product_name'], 'GWERU SOAP')
+        self.assertEqual(self.sync('MVUMA')['pending_product_creations'][0]['product_name'], 'EGG CRATES')
+
+    def test_own_numbering_does_not_rename_the_main_product(self):
+        ProductCatalog.objects.filter(branch='MAIN', product_id=900).update(product_name='MAIN BREAD')
+        self.restore(['MVUMA'])
+        self.post('/api/products/create/complete/', {'branch': 'MVUMA', 'product_id': 900, 'success': True})
+        self.assertEqual(ProductCatalog.objects.get(branch='MAIN', product_id=900).product_name, 'MAIN BREAD')
+
+    def test_restoring_everywhere_lifts_the_removals(self):
+        self.restore(['MVUMA'])
+        self.assertEqual(self.post('/api/products/restore/', {'product_id': 900}).status_code, 202)
+        self.assertFalse(BranchProductRemoval.objects.filter(product_id=900).exists())
+
+    def test_bad_branches_change_nothing(self):
+        self.assertEqual(self.restore([]).status_code, 400)
+        self.assertEqual(self.restore(['NOWHERE']).status_code, 400)
+        self.assertFalse(BranchProductRemoval.objects.exists())
+        self.assertFalse(ProductDeletionRequest.objects.filter(status='restored').exists())
