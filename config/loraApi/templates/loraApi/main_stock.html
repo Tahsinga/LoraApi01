@@ -156,28 +156,25 @@
     .transfer-panel .transfer-form button { grid-column:auto; margin-top:0; padding:10px 14px; white-space:nowrap; }
     .transfer-panel .notice { min-height:0; margin-top:10px; }
     .transfer-panel .transfer-queue { margin-top:10px; }
-    .transfer-summary { display:flex; align-items:center; gap:14px 22px; flex-wrap:wrap; margin-top:12px; padding:10px 14px; background:#eef6f3; border:1px solid #d6e6e0; border-left:4px solid var(--teal); border-radius:4px; }
+    .transfer-summary { display:flex; align-items:center; gap:6px 14px; flex-wrap:wrap; margin-top:12px; padding:5px 5px 5px 12px; background:rgba(231,242,238,.86); border:1px solid #d6e6e0; border-radius:7px; font:700 10px Arial,sans-serif; text-transform:uppercase; }
     .transfer-summary[hidden] { display:none; }
-    .transfer-summary.is-repeat { background:#fff6ea; border-color:#f3d9b8; border-left-color:#d9822b; }
-    .transfer-summary .ts-title { display:grid; gap:3px; min-width:0; flex:1 1 220px; }
-    .transfer-summary .ts-flag { justify-self:start; padding:3px 8px; color:#fff; background:var(--teal); border-radius:999px; font:700 9px Arial,sans-serif; letter-spacing:1px; text-transform:uppercase; }
+    .transfer-summary.is-repeat { background:#fff3e4; border-color:#f1d6b3; }
+    .transfer-summary .ts-title { display:flex; align-items:center; gap:8px; min-width:0; flex:1 1 220px; }
+    .transfer-summary .ts-flag { flex:none; padding:5px 8px; color:#fff; background:var(--teal); border-radius:4px; }
     .transfer-summary.is-repeat .ts-flag { background:#d9822b; }
-    .transfer-summary .ts-title strong { overflow:hidden; color:var(--ink); font:15px Georgia,serif; text-overflow:ellipsis; white-space:nowrap; }
-    .transfer-summary .ts-title small { color:var(--muted); font:11px Arial,sans-serif; }
-    .transfer-summary .ts-stats { display:flex; flex-wrap:wrap; overflow:hidden; background:#fff; border:1px solid #e3ece8; border-radius:7px; box-shadow:0 4px 14px rgba(28,62,54,.06); }
-    .transfer-summary.is-repeat .ts-stats { border-color:#f1dcc0; }
-    .transfer-summary .ts-stat { display:grid; align-content:center; gap:3px; min-width:92px; padding:8px 16px; text-align:center; }
-    .transfer-summary .ts-stat + .ts-stat { border-left:1px solid #edf2ef; }
-    .transfer-summary .ts-stat span { color:var(--muted); font:700 9px Arial,sans-serif; letter-spacing:1.2px; text-transform:uppercase; white-space:nowrap; }
-    .transfer-summary .ts-stat strong { color:var(--teal-dark); font:700 18px/1.1 Arial,sans-serif; white-space:nowrap; }
-    .transfer-summary .ts-stat small { justify-self:center; padding:1px 7px; color:var(--muted); background:#f1f5f3; border-radius:999px; font:700 9px/1.5 Arial,sans-serif; letter-spacing:.4px; text-transform:uppercase; white-space:nowrap; }
-    .transfer-summary.is-repeat .ts-stat.hot { background:#fffaf3; }
+    .transfer-summary .ts-title strong { overflow:hidden; color:var(--teal-dark); font:inherit; text-overflow:ellipsis; white-space:nowrap; }
+    .transfer-summary .ts-title small { color:var(--muted); font:inherit; white-space:nowrap; }
+    .transfer-summary .ts-stats { display:flex; align-items:center; gap:3px; flex-wrap:wrap; }
+    .transfer-summary .ts-stat { display:inline-flex; align-items:center; gap:6px; padding:9px 10px; background:#fff; border-radius:4px; white-space:nowrap; }
+    .transfer-summary .ts-stat span { color:var(--muted); font:inherit; }
+    .transfer-summary .ts-stat strong { color:var(--teal-dark); font:inherit; }
+    .transfer-summary .ts-stat small { color:var(--muted); font:inherit; opacity:.8; }
     .transfer-summary.is-repeat .ts-stat.hot strong { color:#b8641a; }
-    .transfer-summary .ts-stat.qty-received small { color:#0b5b37; background:#d4f0e1; }
-    .transfer-summary .ts-stat.qty-waiting small { color:#78570b; background:#fff1c7; }
-    .transfer-summary .ts-stat.balance { background:#eef6f3; }
-    .transfer-summary .ts-stat.balance strong { color:var(--teal); font-size:20px; }
-    @media (max-width: 720px) { .transfer-summary .ts-stats { width:100%; } .transfer-summary .ts-stat { flex:1 1 30%; padding:8px 10px; } }
+    .transfer-summary .ts-stat.qty-received small { color:#0b7a4b; opacity:1; }
+    .transfer-summary .ts-stat.qty-waiting small { color:#a06a00; opacity:1; }
+    .transfer-summary .ts-stat.balance { color:#fff; background:var(--teal); }
+    .transfer-summary .ts-stat.balance span, .transfer-summary .ts-stat.balance strong, .transfer-summary .ts-stat.balance small { color:#fff; }
+    @media (max-width: 720px) { .transfer-summary .ts-stats { width:100%; } }
     .toggle-row { display:flex; align-items:center; justify-content:space-between; gap:14px; margin:20px 0 18px; padding:12px 14px; background:#f3f9f8; border:1px solid #d8e9e4; border-radius:6px; }
     .toggle-row .toggle-label { color:var(--ink); font:700 10px Arial,sans-serif; letter-spacing:1px; text-transform:uppercase; }
     .toggle-button { width:auto; min-width:220px; margin:0; padding:10px 14px; color:var(--teal-dark); background:#dbe8e4; border:1px solid #b9d0ca; border-radius:4px; cursor:pointer; font:700 10px Arial,sans-serif; letter-spacing:.8px; text-transform:uppercase; }
@@ -943,7 +940,7 @@
       const lastWhen = last ? (sends.length ? formatTime(last.created_at) : new Intl.DateTimeFormat(undefined, { dateStyle:'medium', timeStyle:'short' }).format(new Date(last.created_at))) : '';
       const stat = (label, value, note, extraClass) => `<div class="ts-stat${extraClass ? ` ${extraClass}` : ''}"><span>${label}</span><strong>${escapeHtml(value)}</strong>${note ? `<small>${escapeHtml(note)}</small>` : ''}</div>`;
       transferSummary.classList.toggle('is-repeat', sends.length > 0);
-      transferSummary.innerHTML = `<div class="ts-title"><span class="ts-flag">${sends.length ? `Already sent today` : 'Not sent today'}</span><strong>${escapeHtml(productName)}</strong><small>to ${escapeHtml(branch)}${waiting ? ` · ${waiting} still waiting for the branch` : ''}</small></div><div class="ts-stats">${sends.length ? stat('Times today', `${sends.length}×`, '', 'hot') + stat('Sent today', formatQty(totalSent), '', 'hot') : ''}${last ? stat('Last sent', lastWhen, `by ${last.created_by}`) + stat('Last qty', formatQty(last.quantity), last.status === 'completed' ? 'received' : 'waiting', last.status === 'completed' ? 'qty-received' : 'qty-waiting') : stat('Last sent', 'Never', 'no sends yet')}${stat('Branch stock', balance, 'current balance', 'balance')}</div>`;
+      transferSummary.innerHTML = `<div class="ts-title"><span class="ts-flag">${sends.length ? `Already sent today` : 'Not sent today'}</span><strong>${escapeHtml(productName)}</strong><small>to ${escapeHtml(branch)}${waiting ? ` · ${waiting} still waiting for the branch` : ''}</small></div><div class="ts-stats">${sends.length ? stat('Times today', `${sends.length}×`, '', 'hot') + stat('Sent today', formatQty(totalSent), '', 'hot') : ''}${last ? stat('Last sent', lastWhen, `by ${last.created_by}`) + stat('Last qty', formatQty(last.quantity), last.status === 'completed' ? 'received' : 'waiting', last.status === 'completed' ? 'qty-received' : 'qty-waiting') : stat('Last sent', 'Never', 'no sends yet')}${stat('Branch stock', balance, '', 'balance')}</div>`;
       transferSummary.hidden = false;
     } catch (error) {
       if (requestId !== transferSummaryRequestId) return;
