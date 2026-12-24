@@ -36,6 +36,8 @@ public sealed class BranchSyncDashboardForm : Form
     private readonly Dictionary<DateTime, string> _publishedSalesDays = new();
     private string? _publishedSalesDaysBranch;
     private DateTime? _salesDaysHistoryCheckedAt;
+    // Sale days that had a return since they were last sent; they are sent again even if now empty.
+    private readonly HashSet<DateTime> _salesDaysToRecheck = new();
     private string? _publishedStockSnapshotBranch;
 
     public BranchSyncDashboardForm(ConnectionSettings settings, ConnectionForm connectionForm)
@@ -1468,6 +1470,7 @@ public sealed class BranchSyncDashboardForm : Form
                 }
             }
 
+            await MarkSaleDayForRecheckAsync(connection, invoiceNum, branchName);
             if (wholeInvoice)
             {
                 return await CancelWholeInvoiceAndConfirmAsync(
@@ -3148,13 +3151,25 @@ public sealed class BranchSyncDashboardForm : Form
                 daysBack = SalesDaysHourlyDays;
             }
 
-            var sentDays = 0;
-            for (var back = 0; back <= daysBack; back++)
+            var saleDates = Enumerable.Range(0, daysBack + 1).Select(back => today.AddDays(-back)).ToList();
+            if (daysBack > 0)
             {
-                var saleDate = today.AddDays(-back);
+                // Sales cancelled in the last week (at the till or from Lora), whatever day they were made on.
+                foreach (var cancelledDay in await Task.Run(() => LoadRecentlyCancelledSaleDays(branchName, today.AddDays(-SalesDaysHourlyDays))))
+                {
+                    _salesDaysToRecheck.Add(cancelledDay);
+                }
+            }
+
+            var recheck = _salesDaysToRecheck.ToList();
+            saleDates.AddRange(recheck.Where(date => !saleDates.Contains(date)));
+            var sentDays = 0;
+            foreach (var saleDate in saleDates)
+            {
                 var summary = await Task.Run(() => ReceiptPrinter.BuildSalesDaySummary(LoadCashierSales(branchName, saleDate)));
                 var previouslySent = _publishedSalesDays.GetValueOrDefault(saleDate);
-                if (summary.cashiers.Count == 0 && previouslySent is null)
+                var hadReturn = recheck.Contains(saleDate);
+                if (summary.cashiers.Count == 0 && previouslySent is null && !hadReturn)
                 {
                     // Nothing sold: never clear what Lora has because this database is empty.
                     continue;
@@ -3170,6 +3185,7 @@ public sealed class BranchSyncDashboardForm : Form
                 });
                 if (payload == previouslySent)
                 {
+                    _salesDaysToRecheck.Remove(saleDate);
                     continue;
                 }
 
@@ -3182,6 +3198,7 @@ public sealed class BranchSyncDashboardForm : Form
                 }
 
                 _publishedSalesDays[saleDate] = payload;
+                _salesDaysToRecheck.Remove(saleDate);
                 sentDays++;
             }
 
@@ -3202,6 +3219,62 @@ public sealed class BranchSyncDashboardForm : Form
         catch (Exception ex)
         {
             AddSyncLog($"[{DateTime.Now:HH:mm:ss}] WARNING: [SALES] Sales report figures were not sent: {ex.Message}");
+        }
+    }
+
+    /// <summary>The days whose sales were cancelled (credit notes) on or after a date.</summary>
+    private List<DateTime> LoadRecentlyCancelledSaleDays(string branchName, DateTime since)
+    {
+        using var connection = new SqlConnection(_settings.BuildConnectionString());
+        connection.Open();
+        const string query = @"
+            SELECT DISTINCT m.TranDate
+            FROM [dbo].[Movement] AS m
+            WHERE ISNULL(m.DateCancelled, 0) >= @since
+              AND m.TranCode IN (3, 4)
+              AND UPPER(CAST(m.Branch AS nvarchar(100))) = UPPER(@branch);";
+        using var command = new SqlCommand(query, connection) { CommandTimeout = BranchSqlCommandTimeoutSeconds };
+        command.Parameters.Add("@since", SqlDbType.Int).Value = int.Parse(since.ToString("yyyyMMdd", CultureInfo.InvariantCulture), CultureInfo.InvariantCulture);
+        command.Parameters.AddWithValue("@branch", branchName);
+        var days = new List<DateTime>();
+        using var reader = command.ExecuteReader();
+        while (reader.Read())
+        {
+            if (!reader.IsDBNull(0)
+                && DateTime.TryParseExact(Convert.ToString(reader[0], CultureInfo.InvariantCulture), "yyyyMMdd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var day))
+            {
+                days.Add(day);
+            }
+        }
+
+        return days;
+    }
+
+    /// <summary>
+    /// Remembers the day an invoice was sold on, before a return changes it, so that day's sales
+    /// report is sent to Lora again with the return taken off.
+    /// </summary>
+    private async Task MarkSaleDayForRecheckAsync(SqlConnection connection, string invoiceNum, string branchName)
+    {
+        try
+        {
+            using var command = new SqlCommand(@"
+                SELECT TOP 1 TranDate FROM [dbo].[Movement]
+                WHERE (InvoiceNum = @invoiceNum OR CAST(InvoiceNum AS nvarchar(50)) = @invoiceNum)
+                  AND UPPER(CAST(Branch AS nvarchar(100))) = UPPER(@branchName)
+                  AND TranDate IS NOT NULL;", connection);
+            command.Parameters.AddWithValue("@invoiceNum", invoiceNum);
+            command.Parameters.AddWithValue("@branchName", branchName);
+            var value = await command.ExecuteScalarAsync();
+            if (value is not null && value is not DBNull
+                && DateTime.TryParseExact(Convert.ToString(value, CultureInfo.InvariantCulture), "yyyyMMdd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var day))
+            {
+                _salesDaysToRecheck.Add(day);
+            }
+        }
+        catch (Exception ex)
+        {
+            AddSyncLog($"[{DateTime.Now:HH:mm:ss}] WARNING: [SALES] Could not find the sale day of invoice {invoiceNum}: {ex.Message}");
         }
     }
 
