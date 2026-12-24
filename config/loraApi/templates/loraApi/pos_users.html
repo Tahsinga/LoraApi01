@@ -87,6 +87,41 @@
     .here::before { content:''; width:7px; height:7px; border-radius:50%; background:#1f9d55; box-shadow:0 0 0 0 rgba(31,157,85,.5); animation:here-pulse 1.8s infinite; }
     .here small { color:#3f7d5e; font:700 9px Arial,sans-serif; text-transform:none; }
     .here.past::before { animation:none; }
+    .editor { margin:0 0 16px; padding:16px 18px 14px; background:rgba(231,242,238,.86); border:1px solid #d6e6e0; border-radius:7px; }
+    .ed-head { display:flex; justify-content:space-between; align-items:flex-start; margin-bottom:12px; }
+    .ed-head h2 { margin:0; font-size:20px; }
+    .ed-x { width:30px; height:30px; color:var(--teal-dark); background:#fff; border:1px solid #d6e6e0; border-radius:4px; cursor:pointer; font:18px/1 Arial,sans-serif; }
+    .ed-x:hover { color:var(--coral); }
+    .ed-fields { display:grid; grid-template-columns:repeat(3, minmax(0, 1fr)); gap:12px; padding:12px; background:#fff; border:1px solid #d6e6e0; border-radius:5px; }
+    .ed-label { display:block; color:var(--teal-dark); font:700 10px Arial,sans-serif; letter-spacing:.5px; text-transform:uppercase; }
+    .ed-fields input { height:38px; margin-top:6px; padding:8px 11px; font-size:13px; }
+    .ed-hint { display:block; margin-top:4px; color:var(--muted); font:11px Arial,sans-serif; }
+    .ed-row { display:grid; grid-template-columns:130px 1fr; gap:12px; align-items:start; margin-top:12px; }
+    .ed-row > .ed-label { padding-top:9px; }
+    .ed-count { display:block; margin-top:3px; color:var(--muted); font:400 10px Arial,sans-serif; text-transform:none; letter-spacing:0; }
+    .ed-pills-wrap { display:flex; gap:10px; align-items:flex-start; }
+    .ed-pills { display:flex; flex-wrap:wrap; gap:3px; padding:5px; background:#fff; border:1px solid #d6e6e0; border-radius:7px; }
+    .ed-pills-wrap .ed-pills { flex:1; }
+    .ed-row > .ed-pills { justify-self:start; }
+    .ed-pill { position:relative; display:inline-flex; align-items:center; gap:5px; padding:9px 10px; color:var(--teal-dark); border-radius:4px; cursor:pointer; font:700 10px Arial,sans-serif; text-transform:uppercase; white-space:nowrap; user-select:none; }
+    .ed-pill input { position:absolute; opacity:0; pointer-events:none; }
+    .ed-pill::before { content:'+'; color:#8fb3aa; font-weight:700; }
+    .ed-pill:hover { color:var(--coral); background:#f3f8f5; }
+    .ed-pill:has(input:checked) { color:#fff; background:var(--teal); }
+    .ed-pill:has(input:checked)::before { content:'✓'; color:#fff; }
+    .ed-pill:has(input:checked):hover { background:var(--teal-dark); }
+    .ed-pill:has(input:focus-visible) { box-shadow:0 0 0 3px #d9efeb; }
+    .ed-quick { display:flex; flex-direction:column; gap:4px; }
+    .ed-quick button { padding:7px 10px; color:var(--teal-dark); background:#fff; border:1px solid #d6e6e0; border-radius:4px; cursor:pointer; font:700 9px Arial,sans-serif; text-transform:uppercase; }
+    .ed-quick button:hover { color:var(--coral); }
+    .ed-actions { display:flex; justify-content:flex-end; align-items:center; gap:8px; margin-top:14px; padding-top:12px; border-top:1px solid #d6e6e0; }
+    .ed-actions .note { flex:1; margin:0; }
+    .ed-btn { padding:10px 16px; color:#fff; background:var(--teal); border:0; border-radius:4px; cursor:pointer; font:700 10px Arial,sans-serif; text-transform:uppercase; letter-spacing:.5px; }
+    .ed-btn:hover { background:var(--teal-dark); }
+    .ed-btn:disabled { opacity:.6; cursor:wait; }
+    .ed-btn.ghost { color:var(--teal-dark); background:#fff; border:1px solid #d6e6e0; }
+    .ed-btn.ghost:hover { color:var(--coral); background:#fff; }
+    @media (max-width:900px) { .ed-fields { grid-template-columns:1fr; } .ed-row { grid-template-columns:1fr; } }
     .midnight-note { display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin:0 0 14px; padding:9px 13px; color:#24423a; background:#eef6f2; border:1px solid #cfe5da; border-left:4px solid var(--teal, #0f766e); font:12px/1.5 Arial,sans-serif; }
     .midnight-note strong { color:#0b4f45; }
     .keep-open { display:inline-block; margin-left:4px; padding:2px 7px; color:#7a4b00; background:#fff1c7; border-radius:999px; font:700 9px Arial,sans-serif; text-transform:uppercase; letter-spacing:.03em; white-space:nowrap; }
@@ -136,27 +171,37 @@
     </div>
 
     <section id="tab-users" class="panel">
-      <p class="sub">These are the users of the Quantum POS at each branch. Green ✓ branches are where the user can log in; click one to block them there, click a grey ✗ one to let them back in, and use + Branch to add them to another branch. Each branch's POS applies the change on its next sync (within a minute when online). Passwords go to the branch once and are not kept in Lora.</p>
       <p class="midnight-note"><strong>Shifts close at midnight at every branch</strong> — Lora closes each open shift when its day ends, so the user starts a new shift next morning. <span class="pill admin">Admin</span> users are not affected: their shifts stay open until they close them.</p>
 
-      <div id="editor" class="panel" style="background:#f8faf8; box-shadow:none;" hidden>
-        <h2 id="editor-title">New POS user</h2>
-        <div class="grid">
-          <div><label class="field" for="ed-username">Username</label><input id="ed-username" type="text" autocomplete="off" maxlength="100"></div>
-          <div><label class="field" for="ed-realname">Full name</label><input id="ed-realname" type="text" autocomplete="off" maxlength="255"></div>
-          <div><label class="field" for="ed-password">Password<span id="ed-password-hint" class="hint">Required for a new user</span></label><input id="ed-password" type="password" autocomplete="new-password"></div>
+      <div id="editor" class="editor" hidden>
+        <div class="ed-head">
+          <div><p class="eyebrow">POS user</p><h2 id="editor-title">New POS user</h2></div>
+          <button id="ed-close" class="ed-x" type="button" aria-label="Close">×</button>
         </div>
-        <div class="checks">
-          <label class="check"><input id="ed-admin" type="checkbox"> Admin</label>
-          <label class="check"><input id="ed-sup" type="checkbox"> Supervisor</label>
+        <div class="ed-fields">
+          <div><label class="ed-label" for="ed-username">Username</label><input id="ed-username" type="text" autocomplete="off" maxlength="100"></div>
+          <div><label class="ed-label" for="ed-realname">Full name</label><input id="ed-realname" type="text" autocomplete="off" maxlength="255"></div>
+          <div><label class="ed-label" for="ed-password">Password</label><input id="ed-password" type="password" autocomplete="new-password"><span id="ed-password-hint" class="ed-hint">Required for a new user</span></div>
         </div>
-        <p class="field" style="margin:18px 0 0;">Can log in at</p>
-        <div id="ed-branches" class="checks"></div>
-        <div class="row-actions">
-          <button id="ed-save" class="btn" type="button">Save user</button>
-          <button id="ed-cancel" class="btn ghost" type="button">Cancel</button>
+        <div class="ed-row">
+          <span class="ed-label">Role</span>
+          <div class="ed-pills">
+            <label class="ed-pill"><input id="ed-admin" type="checkbox"> Admin</label>
+            <label class="ed-pill"><input id="ed-sup" type="checkbox"> Supervisor</label>
+          </div>
         </div>
-        <p id="ed-note" class="note" role="status"></p>
+        <div class="ed-row">
+          <span class="ed-label">Can log in at <span id="ed-count" class="ed-count"></span></span>
+          <div class="ed-pills-wrap">
+            <div id="ed-branches" class="ed-pills"></div>
+            <div class="ed-quick"><button id="ed-all" type="button">All</button><button id="ed-none" type="button">None</button></div>
+          </div>
+        </div>
+        <div class="ed-actions">
+          <p id="ed-note" class="note" role="status"></p>
+          <button id="ed-cancel" class="ed-btn ghost" type="button">Cancel</button>
+          <button id="ed-save" class="ed-btn" type="button">Save user</button>
+        </div>
       </div>
 
       <div class="toolbar">
@@ -378,10 +423,11 @@
     $('#ed-username').readOnly = Boolean(user);
     $('#ed-realname').value = user ? user.real_name : '';
     $('#ed-password').value = '';
-    $('#ed-password-hint').textContent = user ? 'Leave empty to keep the password (needed only for new branches)' : 'Required for a new user';
+    $('#ed-password-hint').textContent = user ? 'Leave empty to keep the current password' : 'Required for a new user';
     $('#ed-admin').checked = Boolean(user && user.is_admin);
     $('#ed-sup').checked = Boolean(user && user.is_supervisor);
-    $('#ed-branches').innerHTML = branches.map(branch => `<label class="check"><input type="checkbox" value="${escapeHtml(branch.name)}" ${user && isAllowed(user, branch.name) ? 'checked' : ''}> ${escapeHtml(branch.name)}</label>`).join('') || '<span class="muted">No branches yet.</span>';
+    $('#ed-branches').innerHTML = branches.map(branch => `<label class="ed-pill"><input type="checkbox" value="${escapeHtml(branch.name)}" ${user && isAllowed(user, branch.name) ? 'checked' : ''}> ${escapeHtml(branch.name)}</label>`).join('') || '<span class="muted">No branches yet.</span>';
+    countEditorBranches();
     setNote($('#ed-note'), '');
     (user ? $('#ed-realname') : $('#ed-username')).focus();
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -389,6 +435,15 @@
 
   $('#new-user').addEventListener('click', () => openEditor(null));
   $('#ed-cancel').addEventListener('click', () => { $('#editor').hidden = true; editing = null; });
+  $('#ed-close').addEventListener('click', () => { $('#editor').hidden = true; editing = null; });
+  function countEditorBranches() {
+    const all = $('#ed-branches').querySelectorAll('input').length;
+    const on = $('#ed-branches').querySelectorAll('input:checked').length;
+    $('#ed-count').textContent = all ? `${on} of ${all} branches` : '';
+  }
+  $('#ed-branches').addEventListener('change', countEditorBranches);
+  $('#ed-all').addEventListener('click', () => { $('#ed-branches').querySelectorAll('input').forEach(input => { input.checked = true; }); countEditorBranches(); });
+  $('#ed-none').addEventListener('click', () => { $('#ed-branches').querySelectorAll('input').forEach(input => { input.checked = false; }); countEditorBranches(); });
   $('#ed-save').addEventListener('click', async () => {
     const username = $('#ed-username').value.trim();
     const password = $('#ed-password').value;
