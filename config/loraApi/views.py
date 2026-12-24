@@ -6175,7 +6175,8 @@ def queue_midnight_shift_closes(branch):
         return 0
     admins = {name.lower() for name in BranchPosUser.objects.filter(branch__iexact=branch, is_admin=True).values_list('username', flat=True)}
     first_start = branch_shifts.filter(start_time__gte=400).aggregate(first=Min('start_time'))['first'] or 600
-    recent = timezone.now() - timedelta(days=1)
+    # Try again a while later if the shift is still open (an older POSViewer did not close it).
+    recent = timezone.now() - timedelta(hours=2)
     queued = 0
     for shift in open_shifts:
         if shift.username.lower() in admins:
