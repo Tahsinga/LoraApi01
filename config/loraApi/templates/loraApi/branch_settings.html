@@ -11,84 +11,97 @@
     .shell { min-height:100vh; background:radial-gradient(circle at 90% 0, #dceee7 0, transparent 34%), linear-gradient(135deg, #f8faf7 0, #edf3ef 100%); }
 
     /* Header: same as Main stock */
-    header { display:flex; justify-content:space-between; align-items:center; gap:24px; max-width:1180px; margin:42px auto 0; padding:26px 28px 20px; border-bottom:1px solid rgba(201,221,213,.8); }
+    header { display:flex; justify-content:space-between; align-items:center; gap:24px; max-width:1416px; margin:42px auto 0; padding:26px 28px 20px; border-bottom:1px solid rgba(201,221,213,.8); }
     .eyebrow { margin:0 0 7px; color:var(--teal); font:700 10px/1.2 Arial,sans-serif; letter-spacing:1.5px; text-transform:uppercase; }
     h1 { margin:0; font-size:28px; line-height:1; font-weight:500; white-space:nowrap; }
     .nav { display:flex; align-items:center; gap:3px; flex-wrap:wrap; justify-content:flex-end; padding:5px; background:rgba(231,242,238,.86); border:1px solid #d6e6e0; border-radius:7px; }
     .nav-link { padding:9px 10px; color:var(--teal-dark); border-radius:4px; font:700 10px Arial,sans-serif; text-decoration:none; text-transform:uppercase; white-space:nowrap; }
+    .page-title { flex-shrink:0; }
     .nav-link[aria-current="page"] { color:#fff; background:var(--teal); }
+    .nav-link[aria-current="page"]:hover { color:#fff; background:var(--teal-dark); }
     .nav-link:not([aria-current="page"]):hover { color:var(--coral); background:#fff; }
     .logout-form { display:inline; margin:0; }
     .logout-button { padding:9px 10px; color:#9c352b; background:transparent; border:0; border-left:1px solid #c9ddd5; cursor:pointer; font:700 10px Arial,sans-serif; text-transform:uppercase; white-space:nowrap; }
     .logout-button:hover { color:#76271f; background:#fbe9e6; }
 
-    main { max-width:1180px; margin:auto; padding:26px 28px 60px; }
-    .intro { max-width:760px; margin:0 0 24px; color:var(--muted); font:13px/1.6 Arial,sans-serif; }
+    main { max-width:1416px; margin:auto; padding:22px 28px 54px; }
+    .intro { max-width:900px; margin:0 0 18px; color:var(--muted); font:12px/1.5 Arial,sans-serif; }
 
-    /* Summary cards */
-    .stats { display:grid; grid-template-columns:repeat(4, minmax(0, 1fr)); gap:14px; margin-bottom:22px; }
-    .stat { padding:16px 18px; background:var(--white); border:1px solid var(--line); box-shadow:0 12px 35px rgba(28,62,54,.05); }
-    .stat span { display:block; color:var(--muted); font:700 10px Arial,sans-serif; letter-spacing:1px; text-transform:uppercase; }
-    .stat strong { display:block; margin-top:8px; font:500 28px/1 Georgia,serif; }
-    .stat small { display:block; margin-top:6px; color:var(--muted); font:11px Arial,sans-serif; }
+    /* Summary tiles */
+    .stats { display:grid; grid-template-columns:repeat(4, minmax(0, 1fr)); gap:12px; margin-bottom:16px; }
+    .stat { padding:14px 16px; background:linear-gradient(160deg,#fff 0,#f6faf8 100%); border:1px solid #e1e8e4; border-radius:10px; }
+    .stat span { display:block; color:var(--muted); font:700 9px Arial,sans-serif; letter-spacing:1.2px; text-transform:uppercase; }
+    .stat strong { display:block; margin-top:6px; color:var(--teal-dark); font:700 24px/1.1 Arial,sans-serif; }
+    .stat small { display:block; margin-top:4px; color:var(--muted); font:11px Arial,sans-serif; }
+    .stat:first-child { background:linear-gradient(150deg,#0a8b83 0,#075d5a 100%); border-color:#075d5a; box-shadow:0 10px 24px rgba(8,127,120,.22); }
+    .stat:first-child span, .stat:first-child small { color:rgba(255,255,255,.78); }
+    .stat:first-child strong { color:#fff; }
     .stat.attention strong { color:var(--amber); }
 
-    /* Legend explaining the two switches */
-    .legend { display:grid; grid-template-columns:1fr 1fr; gap:14px; margin-bottom:22px; }
-    .legend div { padding:14px 16px; background:var(--teal-soft); border:1px solid #c9ddd5; border-left:4px solid var(--teal); font:12px/1.55 Arial,sans-serif; color:#33464a; }
-    .legend strong { display:block; margin-bottom:3px; color:var(--ink); font:600 14px Georgia,serif; }
+    /* What the two switches do */
+    .legend { display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-bottom:16px; }
+    .legend div { padding:10px 14px; color:#33464a; background:rgba(231,242,238,.86); border:1px solid #d6e6e0; border-radius:7px; font:12px/1.5 Arial,sans-serif; }
+    .legend strong { display:inline; margin-right:6px; color:var(--teal-dark); font:700 10px Arial,sans-serif; letter-spacing:.4px; text-transform:uppercase; }
 
     .panel { background:var(--white); border:1px solid var(--line); box-shadow:0 12px 35px rgba(28,62,54,.06); }
-    .panel-head { display:flex; justify-content:space-between; align-items:center; gap:14px; flex-wrap:wrap; padding:18px 22px; border-bottom:1px solid var(--line); }
+    .panel-head { display:flex; justify-content:space-between; align-items:center; gap:14px; flex-wrap:wrap; padding:16px 20px; border-bottom:1px solid var(--line); }
     .panel-head h2 { margin:0; font-size:20px; font-weight:500; }
-    .tools { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
-    .search { width:240px; height:40px; padding:8px 12px; color:var(--ink); background:#fbfcfa; border:1px solid #cbd7d2; border-radius:3px; font:14px Georgia,serif; }
-    .search:focus { border-color:var(--teal); outline:2px solid #d9efeb; }
-    .chip-filter { display:flex; padding:3px; background:#eef3f0; border:1px solid var(--line); border-radius:6px; }
-    .chip-filter button { padding:7px 10px; color:var(--teal-dark); background:transparent; border:0; border-radius:4px; cursor:pointer; font:700 10px Arial,sans-serif; text-transform:uppercase; }
+    .tools { display:flex; align-items:center; gap:3px; flex-wrap:wrap; padding:5px; background:rgba(231,242,238,.86); border:1px solid #d6e6e0; border-radius:7px; }
+    .search { width:220px; height:30px; margin-left:3px; padding:0 10px; color:var(--teal-dark); background:#fff; border:1px solid #d6e6e0; border-radius:4px; font:700 12px Arial,sans-serif; }
+    .search::placeholder { color:#93a5a0; font-weight:400; }
+    .search:focus { border-color:var(--teal); outline:none; }
+    .chip-filter { display:flex; gap:3px; }
+    .chip-filter button { height:30px; padding:0 10px; color:var(--teal-dark); background:transparent; border:0; border-radius:4px; cursor:pointer; font:700 10px Arial,sans-serif; text-transform:uppercase; }
+    .chip-filter button:hover { color:var(--coral); background:#fff; }
     .chip-filter button[aria-pressed="true"] { color:#fff; background:var(--teal); }
 
     table { width:100%; border-collapse:collapse; }
-    th { padding:12px 22px; color:var(--muted); background:#f8faf9; border-bottom:1px solid var(--line); text-align:left; font:700 10px Arial,sans-serif; letter-spacing:1px; text-transform:uppercase; }
-    td { padding:16px 22px; border-bottom:1px solid #edf1ef; font:13px Arial,sans-serif; vertical-align:middle; }
+    th { padding:10px 20px; color:var(--muted); background:#f8faf9; border-bottom:1px solid var(--line); text-align:left; font:700 10px Arial,sans-serif; letter-spacing:1px; text-transform:uppercase; }
+    td { padding:11px 20px; border-bottom:1px solid #edf1ef; font:12px Arial,sans-serif; vertical-align:middle; }
     tbody tr:last-child td { border-bottom:0; }
     tbody tr:hover td { background:#fbfdfc; }
     .branch-cell { display:flex; align-items:center; gap:10px; }
-    .dot { width:9px; height:9px; flex-shrink:0; border-radius:50%; background:#b9c4c1; }
-    .dot.online { background:#2f9e62; box-shadow:0 0 0 3px #dff2e7; }
-    .branch-name { font:500 16px Georgia,serif; }
-    .branch-meta { display:block; margin-top:2px; color:var(--muted); font:11px Arial,sans-serif; }
+    .dot { width:8px; height:8px; flex-shrink:0; border-radius:50%; background:#c4cfcb; }
+    .dot.online { background:#1f9d55; box-shadow:0 0 0 3px #dff2e7; }
+    .branch-name { color:var(--ink); font:700 12px Arial,sans-serif; letter-spacing:.2px; text-transform:uppercase; }
+    .branch-meta { display:block; margin-top:2px; color:var(--muted); font:700 9px Arial,sans-serif; letter-spacing:.4px; text-transform:uppercase; }
     tr.is-hidden .branch-name { color:var(--muted); }
+    tr.is-hidden td { background:#fbfcfb; }
 
     /* Toggle switch */
     .toggle { display:inline-flex; align-items:center; gap:10px; cursor:pointer; user-select:none; }
     .toggle input { position:absolute; opacity:0; width:1px; height:1px; }
-    .track { position:relative; width:40px; height:22px; flex-shrink:0; background:#c8d2cf; border-radius:22px; transition:background .15s; }
-    .track::after { content:''; position:absolute; top:3px; left:3px; width:16px; height:16px; background:#fff; border-radius:50%; box-shadow:0 1px 3px rgba(0,0,0,.25); transition:transform .15s; }
+    .track { position:relative; width:36px; height:20px; flex-shrink:0; background:#c8d2cf; border-radius:22px; transition:background .15s; }
+    .track::after { content:''; position:absolute; top:3px; left:3px; width:14px; height:14px; background:#fff; border-radius:50%; box-shadow:0 1px 3px rgba(0,0,0,.25); transition:transform .15s; }
     .toggle input:checked + .track { background:var(--teal); }
-    .toggle input:checked + .track::after { transform:translateX(18px); }
+    .toggle input:checked + .track::after { transform:translateX(16px); }
     .toggle input:focus-visible + .track { outline:2px solid var(--coral); outline-offset:2px; }
     .toggle input:disabled + .track { opacity:.5; }
-    .toggle-label { font:700 11px Arial,sans-serif; text-transform:uppercase; color:#435153; }
+    .toggle-label { font:700 10px Arial,sans-serif; text-transform:uppercase; color:var(--teal-dark); }
     .toggle-label.off { color:var(--amber); }
 
     /* Removal progress */
-    .removal { margin-top:10px; max-width:300px; }
+    .removal { margin-top:8px; max-width:280px; }
     .progress { height:6px; overflow:hidden; background:#e6ecea; border-radius:6px; }
     .progress span { display:block; height:100%; background:var(--teal); border-radius:6px; }
     .removal-text { display:flex; justify-content:space-between; gap:10px; margin-top:5px; color:var(--muted); font:11px Arial,sans-serif; }
     .removal-text .failed { color:var(--red); font-weight:700; }
-    .action-button { margin-top:10px; padding:8px 12px; color:var(--red); background:var(--red-soft); border:1px solid #f3c9c2; border-radius:3px; cursor:pointer; font:700 10px Arial,sans-serif; text-transform:uppercase; }
+    .action-button { display:inline-flex; align-items:center; height:28px; margin:6px 0 0 8px; padding:0 10px; color:var(--red); background:var(--red-soft); border:1px solid #f3c9c2; border-radius:4px; cursor:pointer; font:700 10px Arial,sans-serif; text-transform:uppercase; }
     .action-button:hover { color:#fff; background:var(--red); border-color:var(--red); }
 
-    .key-cell { display:flex; flex-direction:column; gap:6px; align-items:flex-start; }
-    .key-meta { color:var(--muted); font:11px Arial,sans-serif; }
-    .key-meta.missing { color:var(--red); font-weight:700; }
-    .key-button { padding:7px 11px; color:var(--teal-dark); background:none; border:1px solid #b9cdc7; border-radius:4px; cursor:pointer; font:700 10px Arial,sans-serif; text-transform:uppercase; }
-    .key-button:hover { background:#eef6f3; }
-    .key-box { margin:0 22px 18px; padding:16px 18px; background:#fffbea; border:1px solid #ecd9a0; border-radius:5px; font:13px/1.6 Arial,sans-serif; }
-    .key-box code { display:block; margin:8px 0; padding:10px 12px; background:#fff; border:1px solid #e3d6ad; border-radius:3px; font:16px Consolas,monospace; word-break:break-all; user-select:all; }
-    .key-help { margin:14px 22px 20px; color:var(--muted); font:12px/1.6 Arial,sans-serif; }
+    .key-cell { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
+    .key-meta { display:inline-flex; align-items:center; gap:6px; padding:4px 9px; color:#0b5b37; background:#d4f0e1; border-radius:999px; font:700 9px Arial,sans-serif; letter-spacing:.4px; text-transform:uppercase; white-space:nowrap; }
+    .key-meta.missing { color:#8a5a00; background:#fff1c7; }
+    .key-button { height:28px; padding:0 11px; color:var(--teal-dark); background:#fff; border:1px solid #d6e6e0; border-radius:4px; cursor:pointer; font:700 10px Arial,sans-serif; text-transform:uppercase; }
+    .key-button:hover { color:#fff; background:var(--teal); border-color:var(--teal); }
+    tr .key-meta.missing + .key-button { color:#fff; background:var(--coral); border-color:var(--coral); }
+    tr .key-meta.missing + .key-button:hover { background:#bd4e3e; border-color:#bd4e3e; }
+    .key-box { margin:14px 20px; padding:14px 16px; color:#4a3b10; background:#fff8e1; border:1px solid #ecd9a0; border-left:4px solid #d9a21b; border-radius:7px; font:12px/1.6 Arial,sans-serif; }
+    .key-box .key-row { display:flex; align-items:center; gap:8px; margin:8px 0; }
+    .key-box code { flex:1; display:block; padding:9px 12px; color:var(--ink); background:#fff; border:1px solid #e3d6ad; border-radius:4px; font:700 15px Consolas,monospace; letter-spacing:.5px; word-break:break-all; user-select:all; }
+    .key-box .copy { height:36px; padding:0 14px; color:#fff; background:var(--teal); border:0; border-radius:4px; cursor:pointer; font:700 10px Arial,sans-serif; text-transform:uppercase; }
+    .key-box .copy:hover { background:var(--teal-dark); }
+    .key-help { margin:0; padding:12px 20px 16px; color:var(--muted); background:#f8faf9; border-top:1px solid var(--line); font:11px/1.6 Arial,sans-serif; }
     .empty { padding:30px 22px; color:var(--muted); text-align:center; font:13px Arial,sans-serif; }
     .toast { position:fixed; left:50%; bottom:24px; z-index:60; max-width:90vw; padding:12px 18px; color:#fff; background:var(--ink); border-radius:6px; box-shadow:0 10px 30px rgba(0,0,0,.2); font:13px Arial,sans-serif; transform:translate(-50%, 30px); opacity:0; pointer-events:none; transition:opacity .2s, transform .2s; }
     .toast.show { opacity:1; transform:translate(-50%, 0); }
@@ -141,8 +154,8 @@
 <body>
 <div class="shell">
   <header>
-    <div><p class="eyebrow">Lora operations</p><h1>Branch settings</h1></div>
-    <nav class="nav" aria-label="Main navigation"><a class="nav-link" href="/stock/">Main stock</a><a class="nav-link" href="/stock/product-matrix/">Branch stock matrix</a><a class="nav-link" href="/stock/movements/history/">Product movements</a><a class="nav-link" href="/products/deleted/">Deleted products</a><a class="nav-link" href="/products/case-links/">Parent / child</a>{% if user.is_superuser %}<a class="nav-link" href="/pos-users/">POS users</a>{% endif %}<a class="nav-link" href="/sales/reports/">Sales reports</a><a class="nav-link" href="/">Sale control</a><a class="nav-link" href="/stock/settings/" aria-current="page">Settings</a><form method="post" action="/logout/" class="logout-form">{% csrf_token %}<button type="submit" class="logout-button">Sign out</button></form></nav>
+    <div class="page-title"><p class="eyebrow">Lora operations</p><h1>Branch settings</h1></div>
+    <nav class="nav" aria-label="Main navigation"><a class="nav-link" href="/stock/">Main stock</a><a class="nav-link" href="/stock/product-matrix/">Branch stock matrix</a><a class="nav-link" href="/stock/movement-adjustments/">Movement adjustments</a><a class="nav-link" href="/stock/movements/history/">Product movements</a><a class="nav-link" href="/stock/restore/">Branch restore</a><a class="nav-link" href="/products/deleted/">Deleted products</a><a class="nav-link" href="/products/case-links/">Parent / child</a>{% if user.is_superuser %}<a class="nav-link" href="/pos-users/">POS users</a>{% endif %}<a class="nav-link" href="/products/renamed/">Renamed products</a><a class="nav-link" href="/sales/reports/">Sales reports</a><a class="nav-link" href="/">Sale control</a><a class="nav-link" href="/history/">Cancellation history</a><a class="nav-link" href="/stock/settings/" aria-current="page">Settings</a>{% if user.is_superuser %}<a class="nav-link" href="/users/">User accounts</a>{% endif %}<form method="post" action="/logout/" class="logout-form">{% csrf_token %}<button type="submit" class="logout-button">Sign out</button></form></nav>
   </header>
   <main>
     <p class="intro">Choose which branches you work with on Main stock, and which branches keep their products to themselves. Changes save as soon as you flip a switch.</p>
@@ -155,7 +168,7 @@
     </section>
 
     <section class="legend">
-      <div><strong>Show on main stock</strong>Off hides the branch from the branch lists on Main stock. It keeps syncing, so turn it back on whenever you need it.</div>
+      <div><strong>Show on main stock</strong>Off hides the branch on every Lora page (Main stock, Sales reports, POS users and the rest). It keeps syncing, so turn it back on whenever you need it.</div>
       <div><strong>Share products</strong>Off keeps the branch's products at that branch only: they are not copied to other branches, and it does not receive theirs.</div>
     </section>
 
@@ -173,7 +186,7 @@
       </div>
       <div id="key-box" class="key-box" hidden></div>
       <div id="branch-table"><p class="empty">Loading branches...</p></div>
-      <p class="key-help">The <strong>POS key</strong> is the branch's password to Lora. The branch POSViewer needs it to collect POS user changes (new users, passwords, shifts). Create one, then type it into the <strong>Branch key</strong> box on that branch's POSViewer connection screen. Lora shows a key only once; if it is lost or someone else may have it, press Replace key and enter the new one at the branch.</p>
+      <p class="key-help">The <strong>POS key</strong> is the branch's password to Lora. The branch POSViewer needs it to send its sales reports, print reports sent from Lora and collect POS user changes (new users, passwords, shifts). Create one, then type it into the <strong>Branch key</strong> box on that branch's POSViewer connection screen. Lora shows a key only once; if it is lost or someone else may have it, press Replace key and enter the new one at the branch.</p>
     </section>
   </main>
 
@@ -333,7 +346,12 @@
       const data = await response.json();
       if (!response.ok) throw new Error(data.message || 'Could not create the key.');
       keyBox.hidden = false;
-      keyBox.innerHTML = `<strong>Key for ${escapeHtml(data.branch)}</strong>: copy it now, Lora will not show it again.<code>${escapeHtml(data.key)}</code>Enter it in the <strong>Branch key</strong> box on the POSViewer connection screen at ${escapeHtml(data.branch)}, then press Save &amp; Connect.`;
+      keyBox.innerHTML = `<strong>Key for ${escapeHtml(data.branch)}</strong>: copy it now, Lora will not show it again.<span class="key-row"><code id="new-key">${escapeHtml(data.key)}</code><button type="button" class="copy" id="copy-key">Copy</button></span>Enter it in the <strong>Branch key</strong> box on the POSViewer connection screen at ${escapeHtml(data.branch)}, then press Save &amp; Connect.`;
+      const copyButton = document.querySelector('#copy-key');
+      copyButton.addEventListener('click', async () => {
+        try { await navigator.clipboard.writeText(data.key); copyButton.textContent = 'Copied'; }
+        catch (error) { const range = document.createRange(); range.selectNodeContents(document.querySelector('#new-key')); const selection = window.getSelection(); selection.removeAllRanges(); selection.addRange(range); copyButton.textContent = 'Press Ctrl+C'; }
+      });
       keyBox.scrollIntoView({ behavior: 'smooth', block: 'center' });
       await load();
     } catch (error) {
