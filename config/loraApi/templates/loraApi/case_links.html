@@ -7,91 +7,95 @@
   <style>
     :root { --ink:#182326; --muted:#6d7b7d; --line:#dbe3df; --paper:#f5f7f4; --white:#fff; --teal:#087f78; --teal-dark:#075d5a; --coral:#d95f4d; --amber:#9a6412; }
     * { box-sizing:border-box; }
-    body { margin:0; color:var(--ink); background:var(--paper); font-family:Georgia,'Times New Roman',serif; }
-    .shell { min-height:100vh; background:radial-gradient(circle at 90% 0,#dceee7 0,transparent 34%),linear-gradient(135deg,#f8faf7 0,#edf3ef 100%); }
-    header, main { max-width:1200px; margin:auto; padding-left:28px; padding-right:28px; }
-    header { display:flex; justify-content:space-between; align-items:end; gap:24px; padding-top:40px; padding-bottom:28px; }
-    .eyebrow { margin:0 0 8px; color:var(--teal); font:700 12px/1.2 Arial,sans-serif; text-transform:uppercase; }
-    h1 { margin:0; font-size:42px; line-height:1; font-weight:500; }
-    h2 { margin:0 0 6px; font-size:22px; font-weight:500; }
-    .nav { display:flex; align-items:center; gap:16px; flex-wrap:wrap; justify-content:flex-end; }
-    .nav a, .logout-button { color:var(--teal-dark); font:700 12px Arial,sans-serif; text-decoration:none; text-transform:uppercase; }
-    .nav a:hover, .logout-button:hover { color:var(--coral); }
-    .nav a[aria-current] { color:var(--ink); }
+    body { margin:0; color:var(--ink); background:var(--paper); font-family:Georgia, 'Times New Roman', serif; }
+    .shell { min-height:100vh; background:radial-gradient(circle at 90% 0, #dceee7 0, transparent 34%), linear-gradient(135deg, #f8faf7 0, #edf3ef 100%); }
+    header { display:flex; justify-content:space-between; align-items:center; gap:24px; max-width:1416px; margin:42px auto 0; padding:26px 28px 20px; border-bottom:1px solid rgba(201,221,213,.8); }
+    .page-title { flex-shrink:0; }
+    .eyebrow { margin:0 0 7px; color:var(--teal); font:700 10px/1.2 Arial,sans-serif; letter-spacing:1.5px; text-transform:uppercase; }
+    h1 { margin:0; font-size:28px; line-height:1; font-weight:500; white-space:nowrap; }
+    .nav { display:flex; align-items:center; gap:3px; flex-wrap:wrap; justify-content:flex-end; padding:5px; background:rgba(231,242,238,.86); border:1px solid #d6e6e0; border-radius:7px; }
+    .nav-link { padding:9px 10px; color:var(--teal-dark); border-radius:4px; font:700 10px Arial,sans-serif; text-decoration:none; text-transform:uppercase; white-space:nowrap; }
+    .nav-link[aria-current="page"] { color:#fff; background:var(--teal); }
+    .nav-link[aria-current="page"]:hover { color:#fff; background:var(--teal-dark); }
+    .nav-link:not([aria-current="page"]):hover { color:var(--coral); background:#fff; }
     .logout-form { display:inline; margin:0; }
-    .logout-button { padding:0; background:none; border:0; cursor:pointer; }
-    main { padding-bottom:48px; }
-    section { margin-bottom:34px; }
-    .sub { margin:0 0 18px; color:var(--muted); font:14px/1.5 Arial,sans-serif; max-width:760px; }
-    .card { padding:20px; background:var(--white); border:1px solid var(--line); border-radius:5px; }
-    .form-grid { display:grid; grid-template-columns:1fr 1fr 170px auto; gap:16px; align-items:start; }
-    label.field { display:block; color:#435153; font:700 11px Arial,sans-serif; text-transform:uppercase; }
-    .field-hint { display:block; margin-top:4px; color:var(--muted); font:400 12px Arial,sans-serif; text-transform:none; }
-    input[type=search], input[type=number] { width:100%; height:44px; margin-top:6px; padding:10px 12px; color:var(--ink); background:#fbfcfa; border:1px solid #cbd7d2; border-radius:3px; font:15px Georgia,serif; }
-    input:focus { border-color:var(--teal); outline:2px solid #d9efeb; }
+    .logout-button { padding:9px 10px; color:#9c352b; background:transparent; border:0; border-left:1px solid #c9ddd5; cursor:pointer; font:700 10px Arial,sans-serif; text-transform:uppercase; white-space:nowrap; }
+    .logout-button:hover { color:#76271f; background:#fbe9e6; }
+    main { max-width:1416px; margin:auto; padding:22px 28px 54px; }
+    .intro { margin:0 0 18px; color:var(--muted); font:12px/1.5 Arial,sans-serif; }
+    section.panel { margin-bottom:20px; padding:26px; background:var(--white); border:1px solid var(--line); box-shadow:0 12px 35px rgba(28,62,54,.06); }
+    h2 { margin:0 0 5px; font-size:20px; font-weight:500; }
+    .sub { margin:0 0 18px; color:var(--muted); font:12px/1.5 Arial,sans-serif; max-width:900px; }
+    .card { padding:16px; background:#f8faf8; border:1px solid var(--line); }
+    .form-grid { display:grid; grid-template-columns:1fr 1fr 190px auto; gap:14px; align-items:start; }
+    label.field { display:block; color:#435153; font:700 10px Arial,sans-serif; letter-spacing:1px; text-transform:uppercase; }
+    .field-hint { display:block; margin-top:4px; color:var(--muted); font:400 11px Arial,sans-serif; letter-spacing:0; text-transform:none; }
+    input[type=search], input[type=number] { width:100%; height:46px; margin-top:7px; padding:12px 13px; color:var(--ink); background:#fbfcfa; border:1px solid #cbd7d2; border-radius:2px; outline:none; font:14px Georgia,serif; }
+    input[type=number] { appearance:textfield; -moz-appearance:textfield; }
+    input:focus { border-color:var(--teal); box-shadow:0 0 0 3px #d9efeb; }
     .picker { position:relative; }
-    .results { position:absolute; z-index:5; left:0; right:0; max-height:280px; overflow:auto; margin:2px 0 0; padding:0; list-style:none; background:var(--white); border:1px solid #cbd7d2; border-radius:3px; box-shadow:0 8px 24px rgba(24,35,38,.12); }
+    .results { position:absolute; z-index:5; left:0; right:0; max-height:280px; overflow:auto; margin:2px 0 0; padding:0; list-style:none; background:var(--white); border:1px solid #cbd7d2; box-shadow:0 12px 35px rgba(28,62,54,.14); }
     .results:empty { display:none; }
-    .results button { display:block; width:100%; padding:9px 12px; text-align:left; background:none; border:0; border-bottom:1px solid var(--line); cursor:pointer; font:14px Arial,sans-serif; color:var(--ink); }
+    .results button { display:block; width:100%; padding:9px 12px; text-align:left; background:none; border:0; border-bottom:1px solid var(--line); cursor:pointer; font:12px Arial,sans-serif; color:var(--ink); letter-spacing:0; text-transform:none; }
     .results button:hover, .results button:focus { background:#eef6f3; outline:none; }
     .results small { color:var(--muted); }
-    .chosen { min-height:20px; margin-top:6px; color:var(--teal-dark); font:700 13px Arial,sans-serif; }
-    .btn { height:44px; margin-top:20px; padding:0 18px; color:#fff; background:var(--teal); border:0; border-radius:3px; cursor:pointer; font:700 12px Arial,sans-serif; text-transform:uppercase; white-space:nowrap; }
-    .btn:hover { background:var(--teal-dark); }
-    .btn:disabled { background:#9fb5b1; cursor:default; }
-    .btn.small { height:30px; margin:0; padding:0 10px; font-size:10px; }
-    .btn.ghost { color:var(--teal-dark); background:none; border:1px solid #b9cdc7; }
-    .btn.ghost:hover { background:#eef6f3; }
-    .btn.danger { color:var(--coral); background:none; border:1px solid #efc6bf; }
-    .btn.danger:hover { background:#fbefec; }
-    .form-note { margin:14px 0 0; min-height:20px; color:var(--muted); font:13px Arial,sans-serif; }
-    .form-note.error { color:var(--coral); }
+    .chosen { min-height:18px; margin-top:6px; color:var(--teal-dark); font:700 11px Arial,sans-serif; }
+    .btn { margin-top:22px; padding:14px 18px; color:#fff; background:var(--coral); border:0; border-radius:2px; cursor:pointer; font:700 10px Arial,sans-serif; letter-spacing:1.3px; text-transform:uppercase; white-space:nowrap; }
+    .btn:hover { background:#bd4e3e; }
+    .btn:disabled { opacity:.6; cursor:wait; }
+    .btn.small { margin:0; padding:8px 11px; letter-spacing:.5px; }
+    .btn.ghost { color:var(--teal-dark); background:#e7f2ee; border:1px solid #c9ddd5; }
+    .btn.ghost:hover { color:#fff; background:var(--teal); }
+    .btn.danger { color:#a33229; background:#fff0ed; border:1px solid #f0cbc4; }
+    .btn.danger:hover { color:#fff; background:var(--coral); }
+    .form-note { min-height:18px; margin:12px 0 0; color:var(--muted); font:12px Arial,sans-serif; }
+    .form-note.error { color:#a33229; font-weight:700; }
     .form-note.ok { color:#17633f; }
-    .toolbar { display:flex; gap:14px; align-items:center; flex-wrap:wrap; margin-bottom:12px; }
-    .toolbar input[type=search] { flex:1; min-width:220px; margin:0; }
-    .toolbar label { display:inline-flex; gap:6px; align-items:center; color:#435153; font:700 11px Arial,sans-serif; text-transform:uppercase; cursor:pointer; }
+    .toolbar { display:flex; gap:14px; align-items:center; flex-wrap:wrap; margin-bottom:12px; padding:10px 14px; background:#f8faf8; border:1px solid var(--line); }
+    .toolbar input[type=search] { flex:1; min-width:220px; margin:0; height:40px; padding:8px 11px; }
+    .toolbar label { display:inline-flex; gap:6px; align-items:center; color:#435153; font:700 10px Arial,sans-serif; letter-spacing:.8px; text-transform:uppercase; cursor:pointer; }
     .toolbar label input { accent-color:var(--teal); }
-    .status { color:var(--muted); font:13px Arial,sans-serif; }
-    .table-wrap { overflow:auto; background:var(--white); border:1px solid var(--line); border-radius:5px; }
+    .status { color:var(--muted); font:11px Arial,sans-serif; }
+    .table-wrap { overflow:auto; background:var(--white); border:1px solid var(--line); }
     table { width:100%; border-collapse:collapse; }
-    th { padding:12px 14px; color:var(--muted); border-bottom:1px solid var(--line); text-align:left; font:700 10px Arial,sans-serif; text-transform:uppercase; white-space:nowrap; }
-    td { padding:12px 14px; border-bottom:1px solid var(--line); font:14px Arial,sans-serif; vertical-align:top; }
+    th { padding:11px 13px; color:var(--muted); background:#f8faf8; border-bottom:1px solid var(--line); text-align:left; font:700 10px Arial,sans-serif; letter-spacing:.8px; text-transform:uppercase; white-space:nowrap; }
+    td { padding:13px; border-bottom:1px solid var(--line); font:11px Arial,sans-serif; vertical-align:top; }
     tr:last-child td { border-bottom:0; }
-    .name { font:15px Georgia,serif; }
-    .pid { color:var(--muted); font:12px Arial,sans-serif; }
-    .qty { font:700 15px Arial,sans-serif; white-space:nowrap; }
-    .pill { display:inline-block; padding:3px 7px; border-radius:4px; font:700 10px Arial,sans-serif; text-transform:uppercase; white-space:nowrap; }
+    tbody tr:hover td { background:#fbfdfc; }
+    .name { font:13px Georgia,serif; }
+    .pid { color:var(--muted); font:11px Arial,sans-serif; }
+    .qty { font:700 14px Arial,sans-serif; white-space:nowrap; }
+    .pill { display:inline-block; padding:3px 7px; border-radius:3px; font:700 9px Arial,sans-serif; letter-spacing:.5px; text-transform:uppercase; white-space:nowrap; }
     .pill.lora { background:#e3f0ef; color:var(--teal-dark); }
     .pill.branch { background:#f6ecdc; color:var(--amber); }
-    .chips { display:flex; flex-wrap:wrap; gap:5px; max-width:420px; }
-    .chip { display:inline-flex; align-items:center; gap:4px; padding:3px 7px; border-radius:12px; font:12px Arial,sans-serif; white-space:nowrap; cursor:default; }
-    .chip.applied { background:#e3f3e9; color:#17633f; }
-    .chip.different { background:#fbe9d4; color:#8a4d07; }
-    .chip.missing { background:#f8e3df; color:#a23c2c; }
-    .chip.unknown { background:#eef2ef; color:#6d7b7d; }
-    .actions { display:flex; gap:6px; flex-wrap:wrap; }
-    .legend { display:flex; gap:12px; flex-wrap:wrap; margin:10px 0 0; color:var(--muted); font:12px Arial,sans-serif; }
-    .empty { padding:22px; color:var(--muted); font:14px Arial,sans-serif; }
+    .chips { display:flex; flex-wrap:wrap; gap:5px; }
+    .chip { display:inline-flex; align-items:center; gap:4px; padding:4px 9px; border:1px solid transparent; border-radius:14px; font:11px Arial,sans-serif; white-space:nowrap; cursor:default; }
+    .chip.applied { background:#e3f3e9; color:#17633f; border-color:#c4e5d0; }
+    .chip.different { background:#fbe9d4; color:#8a4d07; border-color:#f1d3ad; }
+    .chip.missing { background:#fff0ed; color:#a33229; border-color:#f0cbc4; }
+    .chip.unknown { background:#eef2ef; color:#6d7b7d; border-color:#dbe3df; }
+    .actions { display:flex; gap:6px; flex-wrap:wrap; justify-content:flex-end; }
+    .legend { display:flex; gap:10px; flex-wrap:wrap; margin:12px 0 0; }
+    .empty { padding:22px; color:var(--muted); font:12px Arial,sans-serif; }
+    @media (max-width:1000px) { .form-grid { grid-template-columns:1fr 1fr; } }
     @media (max-width:900px) {
+      header { display:block; margin-top:0; padding:22px 16px 16px; }
+      .nav { justify-content:flex-start; margin-top:14px; }
+      main { padding:18px 14px 40px; }
       .form-grid { grid-template-columns:1fr; }
       .btn { margin-top:0; }
-    }
-    @media (max-width:700px) {
-      header { display:block; padding:26px 16px 22px; }
-      .nav { justify-content:flex-start; margin-top:18px; }
-      h1 { font-size:34px; }
-      main { padding:0 14px 32px; }
     }
   </style>
 </head>
 <body>
 <div class="shell">
   <header>
-    <div><p class="eyebrow">Lora operations</p><h1>Parent and child products</h1></div>
-    <nav class="nav"><a href="/stock/">Main stock</a><a href="/products/case-links/" aria-current="page">Parent / child</a><a href="/stock/movements/history/">Product movements</a><a href="/stock/settings/">Settings</a><a href="/">Sale control</a><form method="post" action="/logout/" class="logout-form">{% csrf_token %}<button type="submit" class="logout-button">Sign out</button></form></nav>
+    <div class="page-title"><p class="eyebrow">Lora operations</p><h1>Parent and child products</h1></div>
+    <nav class="nav" aria-label="Main navigation"><a class="nav-link" href="/stock/">Main stock</a><a class="nav-link" href="/stock/product-matrix/">Branch stock matrix</a><a class="nav-link" href="/stock/movement-adjustments/">Movement adjustments</a><a class="nav-link" href="/stock/movements/history/">Product movements</a><a class="nav-link" href="/stock/restore/">Branch restore</a><a class="nav-link" href="/products/deleted/">Deleted products</a><a class="nav-link" href="/products/case-links/" aria-current="page">Parent / child</a>{% if user.is_superuser %}<a class="nav-link" href="/pos-users/">POS users</a>{% endif %}<a class="nav-link" href="/products/renamed/">Renamed products</a><a class="nav-link" href="/">Sale control</a><a class="nav-link" href="/history/">Cancellation history</a><a class="nav-link" href="/stock/settings/">Settings</a>{% if user.is_superuser %}<a class="nav-link" href="/users/">User accounts</a>{% endif %}<form method="post" action="/logout/" class="logout-form">{% csrf_token %}<button type="submit" class="logout-button">Sign out</button></form></nav>
   </header>
   <main>
-    <section>
+    <p class="intro">Link a case (parent) product to the unit (child) product sold from it, once for every branch.</p>
+    <section class="panel">
       <h2>Set a parent for a child product</h2>
       <p class="sub">The parent is the case (for example a box of 24). The child is the single unit sold from it. Saving sends the link to every branch, where the POS writes it into Quantum, so you do not need to set it at each branch.</p>
       <div class="card">
@@ -109,19 +113,20 @@
             <div id="parent-chosen" class="chosen"></div>
           </div>
           <div>
-            <label class="field" for="case-qty">Units in one parent<span class="field-hint">How many children make one case</span></label>
+            <label class="field" for="case-qty">Units in one parent</label>
             <input id="case-qty" type="number" min="1" step="1" inputmode="numeric">
+            <span class="field-hint">How many children make one case</span>
           </div>
           <div style="display:flex; gap:8px; align-items:start;">
             <button id="save-button" class="btn" type="submit">Save for all branches</button>
-            <button id="clear-button" class="btn ghost" type="button">Clear</button>
+            <button id="clear-button" class="btn ghost" style="margin-top:22px;" type="button">Clear</button>
           </div>
         </form>
         <p id="form-note" class="form-note" role="status"></p>
       </div>
     </section>
 
-    <section>
+    <section class="panel">
       <h2>Already set</h2>
       <p class="sub">Every link set here, plus links already set directly in a branch's Quantum. Each branch reports what its POS has every few minutes.</p>
       <div class="toolbar">
@@ -387,5 +392,6 @@
   load();
   setInterval(load, 60000);
 </script>
+{% include 'loraApi/_bandwidth_meter.html' %}
 </body>
 </html>
