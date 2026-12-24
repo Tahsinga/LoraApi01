@@ -4009,7 +4009,7 @@ class BranchVisibilitySettingsTests(TestCase):
 		branches = self.client.get('/api/branches/settings/').json()['branches']
 		self.assertEqual([(item['name'], item['show_in_main_stock'], item['online']) for item in branches], [('GWERU', True, True), ('Harare', True, True)])
 
-	def test_hidden_branch_is_removed_from_main_stock_only(self):
+	def test_hidden_branch_is_removed_from_every_page_branch_list(self):
 		response = self.client.post(
 			'/api/branches/settings/',
 			data=json.dumps({'branch': 'gweru', 'show_in_main_stock': False}),
@@ -4018,7 +4018,7 @@ class BranchVisibilitySettingsTests(TestCase):
 		self.assertEqual(response.status_code, 200)
 		self.assertEqual(self.main_stock_branch_names(), ['Harare'])
 		self.assertEqual(self.client.get('/api/branches/?scope=main_stock').json()['hidden_branches'], ['gweru'])
-		self.assertIn('GWERU', [item['name'] for item in self.client.get('/api/branches/').json()['branches']])
+		self.assertNotIn('GWERU', [item['name'] for item in self.client.get('/api/branches/').json()['branches']])
 
 		self.client.post(
 			'/api/branches/settings/',
@@ -4704,3 +4704,32 @@ class SalesReportTests(TestCase):
 		self.assertEqual(self.client.get('/sales/reports/').status_code, 200)
 		self.client.logout()
 		self.assertEqual(self.client.get('/sales/reports/').status_code, 302)
+
+
+class HiddenBranchEverywhereTests(TestCase):
+	def setUp(self):
+		from loraApi.models import BranchPosUser, BranchSalesDay
+		admin = get_user_model().objects.create_superuser(username='hide-admin', password='HidePass4182!')
+		self.client.force_login(admin)
+		now = timezone.now()
+		for branch in ['Harare', 'OLDTEST']:
+			BranchHeartbeat.objects.create(branch=branch, last_seen=now)
+			ProductCatalog.objects.create(branch=branch, product_id=7, product_name='Bread', available_quantity=5, branch_confirmed=True)
+			BranchPosUser.objects.create(branch=branch, username=f'user-{branch.lower()}')
+			BranchSalesDay.objects.create(branch=branch, sale_date=timezone.localdate(), receipts=1, total_usd=10, cashiers=[{'cashier': 'Ann', 'receipts': 1, 'returns_usd': '0', 'methods': []}], updated_at=now)
+		BranchVisibility.objects.create(branch='oldtest', show_in_main_stock=False)
+
+	def test_hidden_branch_is_left_out_of_pages(self):
+		self.assertEqual([item['name'] for item in self.client.get('/api/branches/').json()['branches']], ['Harare'])
+		matrix = self.client.get('/api/stock/product-matrix/').json()
+		self.assertEqual([item['name'] for item in matrix['branches']], ['Harare'])
+		pos = self.client.get('/api/pos-users/').json()
+		self.assertEqual([item['name'] for item in pos['branches']], ['Harare'])
+		self.assertEqual([item['username'] for item in pos['users']], ['user-harare'])
+		sales = self.client.get(f'/api/sales/reports/?date={timezone.localdate().isoformat()}').json()
+		self.assertEqual([item['name'] for item in sales['branches']], ['Harare'])
+		self.assertEqual([item['branch'] for item in sales['reports']], ['Harare'])
+		self.assertEqual([item['branch'] for item in sales['user_totals']], ['Harare'])
+		# The Settings page still lists it, so it can be shown again.
+		settings_names = [item['name'] for item in self.client.get('/api/branches/settings/').json()['branches']]
+		self.assertIn('OLDTEST', settings_names)

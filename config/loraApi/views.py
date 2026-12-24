@@ -645,6 +645,7 @@ def branch_restore_branches(request):
         return JsonResponse({'status': 'error', 'message': 'Use GET method'}, status=405)
 
     last_seen = branch_restore_last_seen()
+    hidden = hidden_main_stock_branches()
     totals = {}
     for row in without_deleted_products(ProductCatalog.objects.filter(
         branch_confirmed=True,
@@ -654,6 +655,8 @@ def branch_restore_branches(request):
         units=Sum('available_quantity'),
         last_stock_update=Max('updated_at'),
     ):
+        if row['branch'].strip().lower() in hidden:
+            continue
         key = row['branch'].casefold()
         entry = totals.setdefault(key, {'branch': row['branch'], 'products': 0, 'units': Decimal('0'), 'last_stock_update': None})
         entry['products'] += row['products']
@@ -722,6 +725,13 @@ def hidden_main_stock_branches():
         }
     except (OperationalError, ProgrammingError):
         return set()
+
+
+def exclude_hidden_branches(queryset, field='branch', hidden=None):
+    """A queryset without the rows of branches hidden on the Settings page."""
+    for name in (hidden if hidden is not None else hidden_main_stock_branches()):
+        queryset = queryset.exclude(**{f'{field}__iexact': name})
+    return queryset
 
 
 def known_branch_names():
@@ -1029,7 +1039,7 @@ def case_links_api(request):
                 'reported_at': reported_at[name].isoformat() if name in reported_at else None,
             }
             for name in sorted(branch_names.values(), key=str.lower)
-            if name.casefold() != 'main'
+            if name.casefold() != 'main' and name.strip().lower() not in hidden_main_stock_branches()
         ]
 
         links = []
@@ -1294,7 +1304,8 @@ def cancellation_history_api(request):
 
     branch = request.GET.get('branch', '').strip()
     invoice = request.GET.get('invoice', '').strip()
-    query = DeletionRecord.objects.filter(status__in=['pending', 'processing', 'processed'])
+    hidden = hidden_main_stock_branches()
+    query = exclude_hidden_branches(DeletionRecord.objects.filter(status__in=['pending', 'processing', 'processed']), hidden=hidden)
     if branch:
         query = query.filter(branch__icontains=branch)
     if invoice:
@@ -1302,7 +1313,7 @@ def cancellation_history_api(request):
 
     records = list(query.order_by('-confirmation_timestamp', '-timestamp')[:500])
     branches = list(
-        DeletionRecord.objects.filter(status__in=['pending', 'processing', 'processed'])
+        exclude_hidden_branches(DeletionRecord.objects.filter(status__in=['pending', 'processing', 'processed']), hidden=hidden)
         .exclude(branch='')
         .values_list('branch', flat=True)
         .distinct()
@@ -2483,6 +2494,8 @@ def product_stock_matrix_data(request):
         'available_quantity',
         'branch_confirmed',
     ))
+    hidden = hidden_main_stock_branches()
+    catalog_rows = [row for row in catalog_rows if row['branch'].strip().lower() not in hidden]
     branches = {}
     products = {}
     for row in catalog_rows:
@@ -2494,7 +2507,7 @@ def product_stock_matrix_data(request):
     now = timezone.now()
     for heartbeat in BranchHeartbeat.objects.only('branch', 'last_seen'):
         branch = heartbeat.branch.strip()
-        if not branch or branch.casefold() == 'main':
+        if not branch or branch.casefold() == 'main' or branch.lower() in hidden:
             continue
         branch_key = branch.casefold()
         branch_data = branches.setdefault(
@@ -2809,7 +2822,7 @@ def stock_transfer_logs(request):
         return JsonResponse({'status': 'error', 'message': 'Use a valid transfer limit.'}, status=400)
     if not 1 <= limit <= 5000:
         return JsonResponse({'status': 'error', 'message': 'Transfer limit must be between 1 and 5000.'}, status=400)
-    transfers = StockTransfer.objects.order_by('-created_at')
+    transfers = exclude_hidden_branches(StockTransfer.objects.order_by('-created_at'))
     selected_date = None
     if bool(start_value) != bool(end_value):
         return JsonResponse({'status': 'error', 'message': 'Provide both start and end date/time.'}, status=400)
@@ -3021,6 +3034,7 @@ def movement_adjustment_history_api(request):
         transfer_id__startswith='STOCKTAKE_',
         target_quantity__isnull=False,
     )
+    adjustments = exclude_hidden_branches(adjustments)
     branches = list(adjustments.exclude(branch='').values_list('branch', flat=True).distinct().order_by('branch'))
     if branch:
         adjustments = adjustments.filter(branch__iexact=branch)
@@ -3562,7 +3576,7 @@ def cost_price_progress(request):
         return JsonResponse({'status': 'error', 'message': 'Use GET method'}, status=405)
 
     now = timezone.now()
-    ignored = ignored_rename_branches()
+    ignored = ignored_rename_branches() | hidden_main_stock_branches()
     last_seen = {item.branch.casefold(): item.last_seen for item in BranchHeartbeat.objects.only('branch', 'last_seen')}
     rows = (
         ProductCatalog.objects.filter(branch_confirmed=True)
@@ -3933,7 +3947,7 @@ def product_rename_rows(renames, now=None):
         product_id__in={rename.product_id for rename in renames},
         branch_only=False,
     ).exclude(status='restored').values_list('product_id', flat=True))
-    ignored = ignored_rename_branches()
+    ignored = ignored_rename_branches() | hidden_main_stock_branches()
     rows = []
     for rename in renames:
         is_latest = latest_ids.get(rename.product_id) == rename.id
@@ -4609,7 +4623,8 @@ def deleted_products(request):
 
     auto_delete_still_active_products_throttled()
 
-    ignored = ignored_rename_branches()
+    # Old/test branches and branches hidden on the Settings page are left out.
+    ignored = ignored_rename_branches() | hidden_main_stock_branches()
     deletions = [
         item for item in ProductDeletionRequest.objects.order_by('-updated_at', '-pk')
         if item.branch.casefold() not in ignored
@@ -5534,10 +5549,10 @@ def branch_status(request):
                 if now - branch['last_seen'] <= BRANCH_ONLINE_SECONDS
             ]
         response_data = {'status': 'ok'}
-        if request.GET.get('scope') == 'main_stock':
-            hidden = hidden_main_stock_branches()
-            branches = [branch for branch in branches if str(branch['name']).strip().lower() not in hidden]
-            response_data['hidden_branches'] = sorted(hidden)
+        # Branches hidden on the Settings page are left out of every page's branch list.
+        hidden = hidden_main_stock_branches()
+        branches = [branch for branch in branches if str(branch['name']).strip().lower() not in hidden]
+        response_data['hidden_branches'] = sorted(hidden)
         response_data.update({'branches': branches, 'count': len(branches), 'online_count': len(branches)})
         return JsonResponse(response_data)
 
@@ -6146,7 +6161,8 @@ def pos_branch_names():
     names = {name.lower(): name for name in known_branch_names()}
     for name in reported:
         names.setdefault(name.lower(), name)
-    return sorted((name for name in names.values() if name.casefold() != 'main'), key=str.lower)
+    hidden = hidden_main_stock_branches()
+    return sorted((name for name in names.values() if name.casefold() != 'main' and name.strip().lower() not in hidden), key=str.lower)
 
 
 @user_passes_test(is_admin, login_url='/login/')
@@ -6179,7 +6195,7 @@ def pos_users_api(request):
                 'username': username, 'real_name': '', 'is_admin': False, 'is_supervisor': False, 'branches': {},
             })
 
-        for row in BranchPosUser.objects.all():
+        for row in exclude_hidden_branches(BranchPosUser.objects.all()):
             entry = user_entry(row.username)
             entry['real_name'] = entry['real_name'] or row.real_name
             entry['is_admin'] = entry['is_admin'] or row.is_admin
@@ -6191,7 +6207,7 @@ def pos_users_api(request):
                 'is_all_branches': row.is_all_branches,
             }
 
-        pending = list(PosUserCommand.objects.filter(status='pending').order_by('created_at'))
+        pending = list(exclude_hidden_branches(PosUserCommand.objects.filter(status='pending')).order_by('created_at'))
         for command in pending:
             if command.action not in ('save_user', 'deactivate_user', 'delete_user'):
                 continue
@@ -6214,9 +6230,9 @@ def pos_users_api(request):
                 'end_time': shift.end_time,
                 'is_closed': shift.is_closed,
             }
-            for shift in BranchShift.objects.filter(shift_date__gte=shift_cutoff).order_by('-shift_date', '-start_time')[:2000]
+            for shift in exclude_hidden_branches(BranchShift.objects.filter(shift_date__gte=shift_cutoff)).order_by('-shift_date', '-start_time')[:2000]
         ]
-        recent = PosUserCommand.objects.order_by('-created_at')[:100]
+        recent = exclude_hidden_branches(PosUserCommand.objects.all()).order_by('-created_at')[:100]
         return JsonResponse({
             'status': 'ok',
             'branches': branches,
@@ -6669,12 +6685,11 @@ def sales_reports_api(request):
             return JsonResponse({'status': 'error', 'message': 'Choose a valid date.'}, status=400)
         cashier = str(request.GET.get('user', '')).strip()
         wanted = {name.casefold() for name in sales_report_branches(request.GET.get('branches'))}
-        days = list(BranchSalesDay.objects.filter(sale_date=report_date).order_by('branch'))
+        days = list(exclude_hidden_branches(BranchSalesDay.objects.filter(sale_date=report_date)).order_by('branch'))
         keyed = {item.branch.casefold() for item in BranchApiKey.objects.all()}
         hidden = hidden_main_stock_branches()
-        with_data = {day.branch.casefold() for day in days}
         branch_names = sorted(
-            {name for name in {*known_branch_names(), *(day.branch for day in days)} if name.strip().lower() not in hidden or name.casefold() in with_data},
+            {name for name in {*known_branch_names(), *(day.branch for day in days)} if name.strip().lower() not in hidden},
             key=str.casefold,
         )
         online_since = timezone.now() - timedelta(seconds=BRANCH_ONLINE_SECONDS)
