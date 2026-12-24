@@ -1102,6 +1102,33 @@ public sealed class BranchSyncDashboardForm : Form
                 }
                 return null;
 
+            case "delete_user":
+                if (!userExists)
+                {
+                    return null;
+                }
+                using (var adminCheck = new SqlCommand(@"
+                    SELECT
+                        (SELECT COUNT(*) FROM [dbo].[Users] WHERE Username = @username AND ISNULL(IsAdmin, 0) <> 0),
+                        (SELECT COUNT(*) FROM [dbo].[Users] WHERE Username <> @username AND ISNULL(IsAdmin, 0) <> 0 AND ISNULL(IsActive, 0) <> 0);", connection))
+                {
+                    adminCheck.Parameters.AddWithValue("@username", username);
+                    using var reader = await adminCheck.ExecuteReaderAsync();
+                    await reader.ReadAsync();
+                    var isAdmin = Convert.ToInt32(reader[0], CultureInfo.InvariantCulture) > 0;
+                    var otherActiveAdmins = Convert.ToInt32(reader[1], CultureInfo.InvariantCulture);
+                    if (isAdmin && otherActiveAdmins == 0)
+                    {
+                        return "Not deleted: this is the branch's only active admin user.";
+                    }
+                }
+                using (var delete = new SqlCommand("DELETE FROM [dbo].[Users] WHERE Username = @username;", connection))
+                {
+                    delete.Parameters.AddWithValue("@username", username);
+                    await delete.ExecuteNonQueryAsync();
+                }
+                return null;
+
             case "close_shift":
                 using (var close = StoredProcedure(connection, "CloseShift"))
                 {

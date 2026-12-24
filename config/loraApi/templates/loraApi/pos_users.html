@@ -77,6 +77,24 @@
     .access input { width:18px; height:18px; accent-color:var(--teal); cursor:pointer; }
     .access small { color:var(--muted); font:10px Arial,sans-serif; }
     .access small.wait { color:#8a4d07; font-weight:700; }
+    table.users { table-layout:fixed; }
+    table.users td { vertical-align:top; }
+    .bchips { display:flex; flex-wrap:wrap; gap:5px; }
+    .bchip { display:inline-flex; align-items:center; gap:4px; padding:4px 9px; border:1px solid transparent; border-radius:14px; cursor:pointer; font:12px Arial,sans-serif; white-space:nowrap; background:none; }
+    .bchip.active { color:#17633f; background:#e3f3e9; border-color:#c4e5d0; }
+    .bchip.active:hover { background:#d2ecdc; }
+    .bchip.blocked { color:#6d7b7d; background:#eef2ef; border-color:#dbe3df; text-decoration:line-through; }
+    .bchip.blocked:hover { background:#e3e9e5; }
+    .bchip.pending { color:#8a4d07; background:#fbe9d4; border-color:#f1d3ad; cursor:default; }
+    .bchip.add { color:var(--teal-dark); border:1px dashed #9fc3bb; }
+    .bchip.add:hover { background:#eef6f3; }
+    .branch-strip { display:flex; flex-wrap:wrap; gap:6px 14px; margin:0 0 12px; font:12px Arial,sans-serif; color:var(--muted); }
+    .branch-strip span { display:inline-flex; align-items:center; gap:5px; }
+    .dot { width:8px; height:8px; border-radius:50%; background:#b9c4c1; }
+    .dot.on { background:#2e9d5b; }
+    .nokey { color:#a23c2c; font-weight:700; }
+    .user-actions { display:flex; gap:6px; flex-wrap:wrap; justify-content:flex-end; }
+    .warn { margin:10px 0 0; padding:10px 12px; color:#8a2f22; background:#fbefec; border:1px solid #efc6bf; border-radius:4px; font:13px/1.5 Arial,sans-serif; }
     .empty { padding:22px; color:var(--muted); font:14px Arial,sans-serif; }
     [hidden] { display:none !important; }
     dialog { width:min(440px, 92vw); padding:22px; border:1px solid var(--line); border-radius:6px; box-shadow:0 20px 60px rgba(24,35,38,.25); }
@@ -105,7 +123,7 @@
     </div>
 
     <section id="tab-users">
-      <p class="sub">These are the users of the Quantum POS at each branch. Tick a branch to let a user log in there; untick to block them there. Each branch's POS applies the change on its next sync (within a minute when online). Passwords go to the branch once and are not kept in Lora.</p>
+      <p class="sub">These are the users of the Quantum POS at each branch. Green ✓ branches are where the user can log in; click one to block them there, click a grey ✗ one to let them back in, and use + Branch to add them to another branch. Each branch's POS applies the change on its next sync (within a minute when online). Passwords go to the branch once and are not kept in Lora.</p>
 
       <div id="editor" class="card" hidden>
         <h2 id="editor-title">New POS user</h2>
@@ -132,6 +150,7 @@
         <button id="new-user" class="btn" type="button">New user</button>
       </div>
       <p id="users-status" class="status" role="status">Loading...</p>
+      <div id="branch-strip" class="branch-strip"></div>
       <div id="users-table" class="table-wrap"><p class="empty">Loading...</p></div>
     </section>
 
@@ -164,6 +183,19 @@
     <button id="pw-cancel" class="btn ghost" type="button">Cancel</button>
   </div>
   <p id="pw-note" class="note" role="status"></p>
+</dialog>
+
+<dialog id="delete-dialog">
+  <h3 id="del-title">Delete user</h3>
+  <p class="sub" style="margin-bottom:8px;">The user is removed from the Quantum POS at the ticked branches. Their past sales stay in Quantum. To let them back in later you must create them again with a password.</p>
+  <p class="field" style="margin:6px 0 0;">Delete at</p>
+  <div id="del-branches" class="checks"></div>
+  <p class="warn">A branch will refuse to delete its last admin user.</p>
+  <div class="row-actions">
+    <button id="del-save" class="btn" style="background:var(--coral);" type="button">Delete user</button>
+    <button id="del-cancel" class="btn ghost" type="button">Cancel</button>
+  </div>
+  <p id="del-note" class="note" role="status"></p>
 </dialog>
 
 <script>
@@ -209,32 +241,46 @@
     return state.state === 'active';
   }
 
-  function accessCell(user, branch) {
+  function branchChip(user, branch) {
     const state = user.branches[branch];
-    const ticked = isAllowed(user, branch);
-    let label = '';
-    if (state?.pending) label = `<small class="wait">${state.pending === 'allow' ? 'adding…' : 'blocking…'}</small>`;
-    else if (state?.state === 'blocked') label = '<small>blocked</small>';
-    else if (state?.is_all_branches) label = '<small>all branches</small>';
-    return `<label class="access" title="${escapeHtml(user.username)} at ${escapeHtml(branch)}"><input type="checkbox" data-user="${escapeHtml(user.username)}" data-branch="${escapeHtml(branch)}" ${ticked ? 'checked' : ''}>${label}</label>`;
+    const name = escapeHtml(branch);
+    const userAttr = escapeHtml(user.username);
+    if (state.pending) {
+      const label = { allow: 'adding…', block: 'blocking…', delete: 'deleting…' }[state.pending] || 'waiting…';
+      return `<span class="bchip pending" title="Waiting for ${name} to apply the change">${name} · ${label}</span>`;
+    }
+    if (state.state === 'active') {
+      const extra = state.is_all_branches ? ' (all branches in Quantum)' : '';
+      return `<button type="button" class="bchip active" data-toggle="block" data-user="${userAttr}" data-branch="${name}" title="Can log in at ${name}${extra}. Click to block.">✓ ${name}</button>`;
+    }
+    return `<button type="button" class="bchip blocked" data-toggle="allow" data-user="${userAttr}" data-branch="${name}" title="Blocked at ${name}. Click to let them log in again.">✗ ${name}</button>`;
+  }
+
+  function renderBranchStrip() {
+    $('#branch-strip').innerHTML = branches.length
+      ? 'Branches: ' + branches.map(branch => `<span title="${branch.reported_at ? 'Users reported ' + escapeHtml(formatStamp(branch.reported_at)) : 'Has not reported users yet'}"><i class="dot ${branch.online ? 'on' : ''}"></i>${escapeHtml(branch.name)}${branch.has_key ? '' : ' <a class="nokey" href="/stock/settings/" title="No branch key: this branch cannot collect user changes">(no key)</a>'}</span>`).join('')
+      : '';
   }
 
   function renderUsers() {
+    renderBranchStrip();
     const query = $('#user-filter').value.trim().toLowerCase();
     const rows = users.filter(user => !query || `${user.username} ${user.real_name}`.toLowerCase().includes(query));
     const reported = branches.filter(branch => branch.reported_at).length;
     $('#users-status').textContent = `${users.length} user(s). ${reported} of ${branches.length} branch(es) have reported their users.`;
     if (!rows.length) {
-      $('#users-table').innerHTML = `<p class="empty">${users.length ? 'No users match your filter.' : 'No POS users reported yet. Branches report them once their POSViewer is updated.'}</p>`;
+      $('#users-table').innerHTML = `<p class="empty">${users.length ? 'No users match your filter.' : 'No POS users reported yet. A branch reports its users once its POSViewer has a branch key.'}</p>`;
       return;
     }
-    $('#users-table').innerHTML = `<table><thead><tr><th>User</th><th>Role</th>${branches.map(branch => `<th class="branch-col" title="${branch.reported_at ? 'Reported ' + escapeHtml(formatStamp(branch.reported_at)) : 'Not reported yet'}">${escapeHtml(branch.name)}<br><span class="pill ${branch.online ? 'online' : 'offline'}">${branch.online ? 'online' : 'offline'}</span>${branch.has_key ? '' : '<br><a class="pill failed" href="/stock/settings/" title="This branch cannot collect user changes until it has a key">no key</a>'}</th>`).join('')}<th></th></tr></thead><tbody>${rows.map(user => `
-      <tr>
+    $('#users-table').innerHTML = `<table class="users"><thead><tr><th style="width:20%">User</th><th style="width:12%">Role</th><th>Can log in at</th><th style="width:230px"></th></tr></thead><tbody>${rows.map(user => {
+      const known = branches.map(branch => branch.name).filter(name => user.branches[name] && (user.branches[name].state !== 'absent' || user.branches[name].pending));
+      return `<tr>
         <td><div class="name">${escapeHtml(user.username)}</div><div class="muted">${escapeHtml(user.real_name)}</div></td>
         <td>${user.is_admin ? '<span class="pill admin">Admin</span> ' : ''}${user.is_supervisor ? '<span class="pill sup">Supervisor</span>' : ''}${!user.is_admin && !user.is_supervisor ? '<span class="muted">Cashier</span>' : ''}</td>
-        ${branches.map(branch => `<td class="branch-cell">${accessCell(user, branch.name)}</td>`).join('')}
-        <td><div style="display:flex; gap:6px;"><button class="btn small ghost" data-edit="${escapeHtml(user.username)}">Edit</button><button class="btn small ghost" data-password="${escapeHtml(user.username)}">Password</button></div></td>
-      </tr>`).join('')}</tbody></table>`;
+        <td><div class="bchips">${known.map(name => branchChip(user, name)).join('')}<button type="button" class="bchip add" data-edit="${escapeHtml(user.username)}" title="Add this user to another branch">+ Branch</button></div></td>
+        <td><div class="user-actions"><button class="btn small ghost" data-edit="${escapeHtml(user.username)}">Edit</button><button class="btn small ghost" data-password="${escapeHtml(user.username)}">Password</button><button class="btn small danger" data-delete="${escapeHtml(user.username)}">Delete</button></div></td>
+      </tr>`;
+    }).join('')}</tbody></table>`;
   }
 
   function findUser(username) { return users.find(user => user.username.toLowerCase() === username.toLowerCase()); }
@@ -243,31 +289,21 @@
     return post({ action: 'save_user', username, ...details, branches: allowedBranches, password: password || undefined });
   }
 
-  $('#users-table').addEventListener('change', async event => {
-    const box = event.target.closest('input[data-branch]');
-    if (!box) return;
-    const user = findUser(box.dataset.user);
-    const branch = box.dataset.branch;
-    const allowed = branches.map(item => item.name).filter(name => name === branch ? box.checked : isAllowed(user, name));
-    const details = { real_name: user.real_name, is_admin: user.is_admin, is_supervisor: user.is_supervisor };
-    box.disabled = true;
+  $('#users-table').addEventListener('click', async event => {
+    const chip = event.target.closest('button[data-toggle]');
+    if (!chip) return;
+    const user = findUser(chip.dataset.user);
+    const branch = chip.dataset.branch;
+    const allow = chip.dataset.toggle === 'allow';
+    if (!allow && !confirm(`Block ${user.username} at ${branch}? They will not be able to log in there.`)) return;
+    const allowed = branches.map(item => item.name).filter(name => name === branch ? allow : isAllowed(user, name));
+    chip.disabled = true;
     try {
-      await saveUser(user.username, details, allowed);
-      $('#users-status').textContent = `${user.username} will be ${box.checked ? 'allowed at' : 'blocked at'} ${branch} on its next sync.`;
+      await saveUser(user.username, { real_name: user.real_name, is_admin: user.is_admin, is_supervisor: user.is_supervisor }, allowed);
+      $('#users-status').textContent = `${user.username} will be ${allow ? 'allowed at' : 'blocked at'} ${branch} on its next sync.`;
       await load();
     } catch (error) {
-      if (error.data?.needs_password) {
-        box.checked = false;
-        box.disabled = false;
-        openPasswordDialog(user.username, {
-          title: `Add ${user.username} to ${branch}`,
-          sub: `${user.username} does not exist at ${error.data.needs_password.join(', ')} yet. Choose the password they will use there.`,
-          onSave: async password => { await saveUser(user.username, details, allowed, password); },
-        });
-        return;
-      }
-      box.checked = !box.checked;
-      box.disabled = false;
+      chip.disabled = false;
       $('#users-status').textContent = error.message;
     }
   });
@@ -281,8 +317,8 @@
     $('#ed-realname').value = user ? user.real_name : '';
     $('#ed-password').value = '';
     $('#ed-password-hint').textContent = user ? 'Leave empty to keep the password (needed only for new branches)' : 'Required for a new user';
-    $('#ed-admin').checked = Boolean(user?.is_admin);
-    $('#ed-sup').checked = Boolean(user?.is_supervisor);
+    $('#ed-admin').checked = Boolean(user && user.is_admin);
+    $('#ed-sup').checked = Boolean(user && user.is_supervisor);
     $('#ed-branches').innerHTML = branches.map(branch => `<label class="check"><input type="checkbox" value="${escapeHtml(branch.name)}" ${user && isAllowed(user, branch.name) ? 'checked' : ''}> ${escapeHtml(branch.name)}</label>`).join('') || '<span class="muted">No branches yet.</span>';
     setNote($('#ed-note'), '');
     (user ? $('#ed-realname') : $('#ed-username')).focus();
@@ -304,7 +340,7 @@
       const data = await saveUser(username, {
         real_name: $('#ed-realname').value.trim(), is_admin: $('#ed-admin').checked, is_supervisor: $('#ed-sup').checked,
       }, allowed, password);
-      const blocked = data.blocked?.length ? ` Blocked at ${data.blocked.join(', ')}.` : '';
+      const blocked = data.blocked && data.blocked.length ? ` Blocked at ${data.blocked.join(', ')}.` : '';
       setNote($('#ed-note'), `Saved. Sent to ${data.allowed.join(', ') || 'no branches'}.${blocked}`, 'ok');
       $('#ed-password').value = '';
       await load();
@@ -319,6 +355,8 @@
   $('#users-table').addEventListener('click', event => {
     const edit = event.target.closest('button[data-edit]');
     if (edit) return openEditor(findUser(edit.dataset.edit));
+    const del = event.target.closest('button[data-delete]');
+    if (del) return openDeleteDialog(findUser(del.dataset.delete));
     const pw = event.target.closest('button[data-password]');
     if (pw) {
       const user = findUser(pw.dataset.password);
@@ -362,6 +400,34 @@
       setNote($('#pw-note'), error.message, 'error');
     } finally {
       $('#pw-save').disabled = false;
+    }
+  });
+
+  // ---------- Delete dialog ----------
+  let deleting = null;
+  function openDeleteDialog(user) {
+    deleting = user;
+    const present = branches.map(branch => branch.name).filter(name => user.branches[name] && user.branches[name].state !== 'absent');
+    $('#del-title').textContent = `Delete ${user.username}`;
+    $('#del-branches').innerHTML = present.map(name => `<label class="check"><input type="checkbox" value="${escapeHtml(name)}" checked> ${escapeHtml(name)}</label>`).join('') || '<span class="muted">This user is not at any branch yet.</span>';
+    setNote($('#del-note'), '');
+    $('#delete-dialog').showModal();
+  }
+  $('#del-cancel').addEventListener('click', () => $('#delete-dialog').close());
+  $('#del-save').addEventListener('click', async () => {
+    const chosen = [...$('#del-branches').querySelectorAll('input:checked')].map(input => input.value);
+    if (!chosen.length) return setNote($('#del-note'), 'Tick at least one branch.', 'error');
+    if (!confirm(`Delete ${deleting.username} at ${chosen.join(', ')}? This cannot be undone from Lora.`)) return;
+    $('#del-save').disabled = true;
+    try {
+      await post({ action: 'delete_user', username: deleting.username, branches: chosen });
+      $('#delete-dialog').close();
+      $('#users-status').textContent = `${deleting.username} will be deleted at ${chosen.join(', ')} on each branch's next sync.`;
+      await load();
+    } catch (error) {
+      setNote($('#del-note'), error.message, 'error');
+    } finally {
+      $('#del-save').disabled = false;
     }
   });
 

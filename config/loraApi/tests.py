@@ -4598,3 +4598,17 @@ class PosUserManagementTests(TestCase):
 		self.client.logout()
 		response = self.client.post('/api/branches/key/', data=json.dumps({'branch': 'BranchA'}), content_type='application/json')
 		self.assertEqual(response.status_code, 302)
+
+	def test_delete_user_queues_for_chosen_branches_and_replaces_pending_changes(self):
+		self.post({'action': 'set_password', 'username': 'mary', 'password': 'abcd', 'branches': ['BranchA']})
+		self.assertEqual(self.post({'action': 'delete_user', 'username': 'mary', 'branches': []}).status_code, 400)
+		self.assertEqual(self.post({'action': 'delete_user', 'username': 'mary', 'branches': ['Nowhere']}).status_code, 400)
+		self.assertEqual(self.post({'action': 'delete_user', 'username': 'mary', 'branches': ['BranchA']}).status_code, 200)
+		commands = self.branch_commands('BranchA')
+		self.assertEqual([command['action'] for command in commands], ['delete_user'])
+		listing = self.client.get('/api/pos-users/').json()
+		self.assertEqual(listing['users'][0]['branches']['BranchA']['pending'], 'delete')
+		# Once the branch reports without her, she is gone from the list.
+		self.client.post('/api/pos-users/branch/complete/', data=json.dumps({'branch': 'BranchA', 'id': commands[0]['id'], 'success': True}), content_type='application/json', HTTP_X_LORA_BRANCH_KEY=self.keys['BranchA'])
+		self.report('BranchA', [], [])
+		self.assertEqual(self.client.get('/api/pos-users/').json()['users'], [])

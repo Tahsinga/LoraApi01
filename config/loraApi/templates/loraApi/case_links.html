@@ -299,7 +299,7 @@
   }
 
   function isComplete(link) {
-    return branches.every(branch => link.branches[branch.name]?.state === 'applied');
+    return branches.every(branch => (link.branches[branch.name] || {}).state === 'applied');
   }
 
   function render() {

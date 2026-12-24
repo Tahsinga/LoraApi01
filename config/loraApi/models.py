@@ -409,6 +409,7 @@ class PosUserCommand(models.Model):
 	ACTIONS = [
 		('save_user', 'Create or update user'),
 		('deactivate_user', 'Block user'),
+		('delete_user', 'Delete user'),
 		('set_password', 'Change password'),
 		('close_shift', 'Close shift'),
 		('open_shift', 'Open shift'),

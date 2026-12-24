@@ -6193,7 +6193,7 @@ def pos_users_api(request):
 
         pending = list(PosUserCommand.objects.filter(status='pending').order_by('created_at'))
         for command in pending:
-            if command.action not in ('save_user', 'deactivate_user'):
+            if command.action not in ('save_user', 'deactivate_user', 'delete_user'):
                 continue
             entry = user_entry(command.username)
             details = json.loads(command.payload or '{}')
@@ -6201,7 +6201,7 @@ def pos_users_api(request):
                 entry['real_name'] = details.get('real_name', '')
             branch = canonical.get(command.branch.strip().lower(), command.branch.strip())
             state = entry['branches'].setdefault(branch, {'state': 'absent'})
-            state['pending'] = 'allow' if command.action == 'save_user' else 'block'
+            state['pending'] = {'save_user': 'allow', 'deactivate_user': 'block', 'delete_user': 'delete'}[command.action]
 
         shift_cutoff = int((timezone.localdate() - timedelta(days=POS_SHIFT_DAYS - 1)).strftime('%Y%m%d'))
         shifts = [
@@ -6281,7 +6281,7 @@ def pos_users_api(request):
                 command_payload = dict(details)
                 if password:
                     command_payload['password'] = password
-                queue_pos_command(name, 'save_user', username, command_payload, created_by, replaces=('deactivate_user', 'set_password'))
+                queue_pos_command(name, 'save_user', username, command_payload, created_by, replaces=('deactivate_user', 'set_password', 'delete_user'))
                 queued.append(name)
             blocked = []
             for name in known.values():
@@ -6290,7 +6290,7 @@ def pos_users_api(request):
                 row = existing.get(name.lower())
                 has_pending_allow = PosUserCommand.objects.filter(branch__iexact=name, username__iexact=username, status='pending', action='save_user').exists()
                 if (row and row.is_active) or has_pending_allow:
-                    queue_pos_command(name, 'deactivate_user', username, {}, created_by, replaces=('save_user', 'set_password'))
+                    queue_pos_command(name, 'deactivate_user', username, {}, created_by, replaces=('save_user', 'set_password', 'delete_user'))
                     blocked.append(name)
         return JsonResponse({'status': 'ok', 'allowed': queued, 'blocked': blocked})
 
@@ -6303,6 +6303,18 @@ def pos_users_api(request):
         with transaction.atomic():
             for name in branches:
                 queue_pos_command(name, 'set_password', username, {'password': password}, created_by)
+        return JsonResponse({'status': 'ok', 'branches': branches})
+
+    if action == 'delete_user':
+        branches = clean_branches(payload.get('branches'))
+        if not branches:
+            return JsonResponse({'status': 'error', 'message': 'Choose at least one branch to delete the user from.'}, status=400)
+        with transaction.atomic():
+            for name in branches:
+                queue_pos_command(
+                    name, 'delete_user', username, {}, created_by,
+                    replaces=('save_user', 'deactivate_user', 'set_password'),
+                )
         return JsonResponse({'status': 'ok', 'branches': branches})
 
     if action in ('close_shift', 'open_shift'):
