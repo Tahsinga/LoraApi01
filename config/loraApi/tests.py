@@ -4544,6 +4544,18 @@ class PosUserManagementTests(TestCase):
 		self.assertEqual(closes, [('mary', 'Day', old)])
 		self.assertEqual(self.PosUserCommand.objects.get(action='close_shift').created_by, 'Lora (midnight close)')
 
+	def test_shift_list_marks_admin_shifts_and_midnight_closes(self):
+		old = self.midnight_setup()
+		command = [c for c in self.branch_commands('BranchA') if c['action'] == 'close_shift'][0]
+		self.client.post('/api/pos-users/branch/complete/', data=json.dumps({'branch': 'BranchA', 'id': command['id'], 'success': True}), content_type='application/json', HTTP_X_LORA_BRANCH_KEY=self.keys['BranchA'])
+		self.report('BranchA', [{'username': 'mary', 'is_active': True}, {'username': 'boss', 'is_active': True, 'is_admin': True}], [
+			{'username': 'mary', 'shift_name': 'Day', 'shift_date': old, 'start_time': 800, 'end_time': 1, 'is_closed': True},
+			{'username': 'boss', 'shift_name': 'Day', 'shift_date': old, 'start_time': 800, 'end_time': 0, 'is_closed': False},
+		])
+		shifts = {s['username']: s for s in self.client.get('/api/pos-users/').json()['shifts']}
+		self.assertEqual((shifts['mary']['closed_at_midnight'], shifts['mary']['is_admin']), (True, False))
+		self.assertEqual((shifts['boss']['closed_at_midnight'], shifts['boss']['is_admin'], shifts['boss']['is_closed']), (False, True, False))
+
 	def test_midnight_close_is_queued_once(self):
 		self.midnight_setup()
 		self.branch_commands('BranchA')

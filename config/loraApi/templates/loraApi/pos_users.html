@@ -87,6 +87,10 @@
     .here::before { content:''; width:7px; height:7px; border-radius:50%; background:#1f9d55; box-shadow:0 0 0 0 rgba(31,157,85,.5); animation:here-pulse 1.8s infinite; }
     .here small { color:#3f7d5e; font:700 9px Arial,sans-serif; text-transform:none; }
     .here.past::before { animation:none; }
+    .midnight-note { display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin:0 0 14px; padding:9px 13px; color:#24423a; background:#eef6f2; border:1px solid #cfe5da; border-left:4px solid var(--teal, #0f766e); font:12px/1.5 Arial,sans-serif; }
+    .midnight-note strong { color:#0b4f45; }
+    .keep-open { display:inline-block; margin-left:4px; padding:2px 7px; color:#7a4b00; background:#fff1c7; border-radius:999px; font:700 9px Arial,sans-serif; text-transform:uppercase; letter-spacing:.03em; white-space:nowrap; }
+    .by-midnight { display:inline-block; margin-left:4px; color:#6b7772; font:700 9px Arial,sans-serif; text-transform:uppercase; letter-spacing:.03em; }
     .here.out { color:#4f5d57; background:#e8ecea; }
     .here.out::before { background:#8a9792; animation:none; }
     .here.out small { color:#6b7772; }
@@ -133,6 +137,7 @@
 
     <section id="tab-users" class="panel">
       <p class="sub">These are the users of the Quantum POS at each branch. Green ✓ branches are where the user can log in; click one to block them there, click a grey ✗ one to let them back in, and use + Branch to add them to another branch. Each branch's POS applies the change on its next sync (within a minute when online). Passwords go to the branch once and are not kept in Lora.</p>
+      <p class="midnight-note"><strong>Shifts close at midnight at every branch</strong> — Lora closes each open shift when its day ends, so the user starts a new shift next morning. <span class="pill admin">Admin</span> users are not affected: their shifts stay open until they close them.</p>
 
       <div id="editor" class="panel" style="background:#f8faf8; box-shadow:none;" hidden>
         <h2 id="editor-title">New POS user</h2>
@@ -168,6 +173,7 @@
 
     <section id="tab-shifts" class="panel" hidden>
       <p class="sub">Shifts from the last 7 days, as each branch's POS reports them. Close a shift a cashier left open, or reopen one closed by mistake.</p>
+      <p class="midnight-note"><strong>Every branch: shifts close at midnight</strong> — Lora closes each open shift when its day ends. <span class="pill admin">Admin</span> shifts are not affected and stay open.</p>
       <div class="toolbar">
         <div><label class="field" for="shift-branch">Branch</label><select id="shift-branch"><option value="">All branches</option></select></div>
         <div><label class="field" for="shift-date">Date</label><input id="shift-date" type="date"></div>
@@ -283,7 +289,10 @@
         ? `<span class="here" title="Logged in now: shift ${escapeHtml(shift.shift_name)} open since ${formatTime(shift.start_time)}">${where}</small></span>`
         : `<span class="here past stale" title="This shift was not closed">${where} · not closed</small></span>`;
     }
-    return `<span class="here ${isToday ? 'out' : 'past'}" title="Shift ${escapeHtml(shift.shift_name)} of ${formatDate(shift.shift_date)}">${where} · until ${formatTime(shift.end_time)}</small></span>`;
+    return `<span class="here ${isToday ? 'out' : 'past'}" title="Shift ${escapeHtml(shift.shift_name)} of ${formatDate(shift.shift_date)}${shift.closed_at_midnight ? ', closed at midnight by Lora' : ''}">${where} · until ${formatTime(shift.end_time)}${shift.closed_at_midnight ? ' · midnight close' : ''}</small></span>`;
+  }
+  function keepOpenMark(shift) {
+    return shift && shift.is_admin ? '<span class="keep-open" title="Admin: this shift is not closed at midnight">Admin · stays open at midnight</span>' : '';
   }
 
   function renderUsers() {
@@ -329,7 +338,7 @@
       return `<tr>
         <td><div class="name">${escapeHtml(user.username)}</div><div class="muted">${escapeHtml(user.real_name)}</div></td>
         <td>${user.is_admin ? '<span class="pill admin">Admin</span> ' : ''}${user.is_supervisor ? '<span class="pill sup">Supervisor</span>' : ''}${!user.is_admin && !user.is_supervisor ? '<span class="muted">Cashier</span>' : ''}</td>
-        <td>${loginLog(dayShift[user.username.toLowerCase()], isToday)}</td>
+        <td>${loginLog(dayShift[user.username.toLowerCase()], isToday)}${keepOpenMark(dayShift[user.username.toLowerCase()])}</td>
         <td><div class="bchips">${known.map(name => branchChip(user, name)).join('')}<button type="button" class="bchip add" data-edit="${escapeHtml(user.username)}" title="Add this user to another branch">+ Branch</button></div></td>
         <td><div class="user-actions"><button class="btn small ghost" data-edit="${escapeHtml(user.username)}">Edit</button><button class="btn small ghost" data-password="${escapeHtml(user.username)}">Password</button><button class="btn small danger" data-delete="${escapeHtml(user.username)}">Delete</button></div></td>
       </tr>`;
@@ -520,7 +529,7 @@
         <td>${formatDate(shift.shift_date)}</td>
         <td>${formatTime(shift.start_time)}</td>
         <td>${shift.is_closed ? formatTime(shift.end_time) : '—'}</td>
-        <td><span class="pill ${shift.is_closed ? 'closed' : 'open'}">${shift.is_closed ? 'Closed' : 'Open'}</span></td>
+        <td><span class="pill ${shift.is_closed ? 'closed' : 'open'}">${shift.is_closed ? 'Closed' : 'Open'}</span>${shift.closed_at_midnight ? '<span class="by-midnight" title="Closed at midnight by Lora">at midnight</span>' : ''}${shift.is_admin ? '<span class="keep-open" title="Admin: this shift is not closed at midnight">Admin · stays open</span>' : ''}</td>
         <td>${action}</td>
       </tr>`;
     }).join('')}</tbody></table>`;

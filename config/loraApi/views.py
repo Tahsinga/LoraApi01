@@ -6273,6 +6273,21 @@ def pos_users_api(request):
         shift_filter = Q(shift_date__gte=shift_cutoff)
         if 19000101 <= logged_date < shift_cutoff:
             shift_filter |= Q(shift_date=logged_date)
+        shift_rows = list(exclude_hidden_branches(BranchShift.objects.filter(shift_filter)).order_by('-shift_date', '-start_time')[:3000])
+        # Admins' shifts are never closed at midnight; mark them, and the shifts Lora closed.
+        admin_keys = {
+            (row.branch.strip().lower(), row.username.lower())
+            for row in BranchPosUser.objects.filter(is_admin=True).only('branch', 'username')
+        }
+        midnight_closed = set()
+        shift_dates = {shift.shift_date for shift in shift_rows}
+        for command in PosUserCommand.objects.filter(action='close_shift', created_by=MIDNIGHT_SHIFT_CLOSER, status='completed').only('branch', 'username', 'payload'):
+            try:
+                details = json.loads(command.payload or '{}')
+            except json.JSONDecodeError:
+                continue
+            if details.get('shift_date') in shift_dates:
+                midnight_closed.add((command.branch.strip().lower(), command.username.lower(), details.get('shift_name', ''), details.get('shift_date')))
         shifts = [
             {
                 'branch': canonical.get(shift.branch.strip().lower(), shift.branch.strip()),
@@ -6282,8 +6297,10 @@ def pos_users_api(request):
                 'start_time': shift.start_time,
                 'end_time': shift.end_time,
                 'is_closed': shift.is_closed,
+                'is_admin': (shift.branch.strip().lower(), shift.username.lower()) in admin_keys,
+                'closed_at_midnight': shift.is_closed and (shift.branch.strip().lower(), shift.username.lower(), shift.shift_name, shift.shift_date) in midnight_closed,
             }
-            for shift in exclude_hidden_branches(BranchShift.objects.filter(shift_filter)).order_by('-shift_date', '-start_time')[:3000]
+            for shift in shift_rows
         ]
         recent = exclude_hidden_branches(PosUserCommand.objects.all()).order_by('-created_at')[:100]
         return JsonResponse({
