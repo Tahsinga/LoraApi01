@@ -278,6 +278,30 @@
     .adjust-costs-button { width:auto; grid-column:auto; margin:0; padding:9px 12px; background:#b8641a; }
     .adjust-costs-button:hover { background:#9a5214; }
     .adjust-costs-button:disabled { background:#c9b8a6; cursor:not-allowed; }
+    /* Products toolbar: same look as the top menu bar */
+    .products-toolbar { padding:5px; background:rgba(231,242,238,.86); border:1px solid #d6e6e0; border-radius:7px; }
+    .products-toolbar .toolbar-row { grid-template-columns:100px minmax(0,1fr); gap:10px; padding:4px 6px 4px 10px; }
+    .products-toolbar .toolbar-row + .toolbar-row { border-top:1px solid #d6e6e0; }
+    .products-toolbar .toolbar-label { color:var(--teal-dark); opacity:.7; letter-spacing:1.3px; }
+    .products-toolbar .highlight-tools, .products-toolbar .toolbar-items { gap:3px; }
+    .products-toolbar .highlight-chip, .products-toolbar .rename-status-button, .products-toolbar .adjust-costs-button, .products-toolbar .moved-date-quick { display:inline-flex; align-items:center; gap:7px; width:auto; height:32px; margin:0; padding:0 10px; color:var(--teal-dark); background:transparent; border:0; border-radius:4px; font:700 10px Arial,sans-serif; letter-spacing:0; text-transform:uppercase; white-space:nowrap; cursor:pointer; }
+    .products-toolbar .highlight-chip:hover, .products-toolbar .rename-status-button:hover, .products-toolbar .adjust-costs-button:hover:not(:disabled), .products-toolbar .moved-date-quick:hover { color:var(--coral); background:#fff; }
+    .products-toolbar .adjust-costs-button:disabled { color:var(--teal-dark); background:transparent; opacity:.4; cursor:not-allowed; }
+    .products-toolbar button:focus-visible { outline:2px solid var(--teal); outline-offset:1px; }
+    .products-toolbar .highlight-chip .chip-count { min-width:22px; padding:2px 7px; background:#fff; border-radius:999px; }
+    .products-toolbar .highlight-chip[aria-pressed="true"] { color:#fff; background:var(--teal); }
+    .products-toolbar #highlight-duplicates[aria-pressed="true"] { background:#2f6db3; }
+    .products-toolbar #highlight-low-prices[aria-pressed="true"] { background:#7a43ad; }
+    .products-toolbar #highlight-cost-above[aria-pressed="true"] { background:#b8641a; }
+    .products-toolbar #highlight-zero-cost[aria-pressed="true"] { color:#3d3200; background:#f2cf3c; }
+    .products-toolbar #highlight-moved[aria-pressed="true"] { background:#3566c8; }
+    .products-toolbar .highlight-chip[aria-pressed="true"]:hover { filter:brightness(.92); }
+    .products-toolbar .price-chip-group, .products-toolbar .moved-chip-group { display:inline-flex; align-items:center; gap:3px; padding:0; background:transparent; border:0; border-radius:0; }
+    .products-toolbar .low-price-limit, .products-toolbar .moved-date-label { display:inline-flex; flex-direction:row; align-items:center; gap:5px; height:32px; margin:0; padding:0 4px; color:var(--teal-dark); background:transparent; border:0; font:700 10px Arial,sans-serif; letter-spacing:0; text-transform:uppercase; white-space:nowrap; }
+    .products-toolbar .low-price-limit input, .products-toolbar .moved-date-label input { height:28px; margin:0; padding:0 8px; color:var(--teal-dark); background:#fff; border:1px solid #d6e6e0; border-radius:4px; font:700 12px Arial,sans-serif; }
+    .products-toolbar .low-price-limit input { width:62px; }
+    .products-toolbar .moved-date-label input { width:auto; min-width:132px; }
+    .products-toolbar .low-price-limit input:focus, .products-toolbar .moved-date-label input:focus { border-color:var(--teal); outline:none; }
     .adjust-costs-dialog { width:min(520px, calc(100% - 28px)); }
     .cost-progress-dialog { width:min(640px, calc(100% - 28px)); }
     .cost-progress-head { display:flex; justify-content:space-between; align-items:flex-start; gap:16px; margin-bottom:14px; }
@@ -420,9 +444,9 @@
       .browser-heading { display:block; }
       .browser-actions { display:grid; grid-template-columns:1fr; gap:10px; justify-content:stretch; }
       .highlight-tools { flex-wrap:wrap; }
-      .toolbar-row { grid-template-columns:1fr; gap:8px; padding:12px; }
+      .products-toolbar .toolbar-row { grid-template-columns:1fr; gap:6px; padding:8px; }
       .toolbar-items > * { width:100%; }
-      .highlight-chip, .low-price-limit { height:44px; min-height:44px; }
+      .products-toolbar .highlight-chip, .products-toolbar .low-price-limit, .products-toolbar .moved-date-quick, .products-toolbar .rename-status-button, .products-toolbar .adjust-costs-button { height:44px; min-height:44px; }
       .price-chip-group { flex:1; }
       .price-chip-group .highlight-chip { flex:1; justify-content:center; }
       .activity-branch-label, .activity-date-label { display:flex; flex-direction:column; align-items:stretch; gap:6px; white-space:normal; }
