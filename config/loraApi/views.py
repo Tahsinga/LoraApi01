@@ -6690,6 +6690,24 @@ def sales_reports_api(request):
                 continue
             built = build_sales_report_lines(day, cashier)
             reports.append({'branch': day.branch, 'updated_at': day.updated_at.isoformat(), **built})
+        user_totals = []
+        for day in days:
+            for item in day.cashiers or []:
+                methods = item.get('methods') or []
+                usd = sum((Decimal(str(method.get('usd') or 0)) for method in methods), Decimal('0'))
+                user_totals.append({
+                    'branch': day.branch,
+                    'user': str(item.get('cashier', '')),
+                    'total_usd': report_money(usd),
+                    'total': float(usd),
+                    'receipts': int(item.get('receipts') or 0),
+                    'returns_usd': report_money(item.get('returns_usd')),
+                    'methods': [
+                        {'method': str(method.get('method', '')), 'amount': report_paid(Decimal(str(method.get('paid') or 0)), Decimal(str(method.get('usd') or 0)), str(method.get('currency') or 'USD'))}
+                        for method in sorted(methods, key=lambda entry: str(entry.get('method', '')))
+                    ],
+                })
+        user_totals.sort(key=lambda item: (-item['total'], item['branch'].casefold(), item['user'].casefold()))
         recent_dates = list(
             BranchSalesDay.objects.order_by('-sale_date').values_list('sale_date', flat=True).distinct()[:45]
         )
@@ -6713,6 +6731,7 @@ def sales_reports_api(request):
             ],
             'users': sorted((user for user in users if user), key=str.casefold),
             'reports': reports,
+            'user_totals': user_totals,
             'recent_dates': [value.isoformat() for value in recent_dates],
             'jobs': [sales_print_job_payload(job) for job in SalesReportPrint.objects.all()[:15]],
         })

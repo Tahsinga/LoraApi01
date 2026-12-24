@@ -4668,6 +4668,8 @@ class SalesReportTests(TestCase):
 		self.assertIn('Total receipts: 3', texts)
 		self.assertIn('1001 (part)  Anesu  4.25 USD', texts)
 		self.assertEqual(report['total_usd'], '1,021.48')
+		self.assertEqual([(item['user'], item['total_usd'], item['receipts']) for item in data['user_totals']], [('Anesu', '990.98', 2), ('Tendai', '30.50', 1)])
+		self.assertEqual(data['user_totals'][1]['methods'], [{'method': 'ZIG Cash', 'amount': '1,067.50 ZIG (USD 30.50)'}])
 
 	def test_one_user_report(self):
 		self.publish(self.day, self.keys['Mini Market'])
