@@ -83,6 +83,13 @@
     table.users { table-layout:fixed; }
     table.users td { vertical-align:top; }
     .bchips { display:flex; flex-wrap:wrap; gap:5px; }
+    .here { display:inline-flex; align-items:center; gap:6px; margin:0 4px 4px 0; padding:4px 9px; color:#0b5b37; background:#d4f0e1; border-radius:999px; font:700 10px Arial,sans-serif; text-transform:uppercase; white-space:nowrap; }
+    .here::before { content:''; width:7px; height:7px; border-radius:50%; background:#1f9d55; box-shadow:0 0 0 0 rgba(31,157,85,.5); animation:here-pulse 1.8s infinite; }
+    .here small { color:#3f7d5e; font:700 9px Arial,sans-serif; text-transform:none; }
+    .here.stale { color:#8a5a00; background:#fff1c7; }
+    .here.stale::before { background:#d9a21b; animation:none; }
+    .here.stale small { color:#8a6a1d; }
+    @keyframes here-pulse { 70% { box-shadow:0 0 0 6px rgba(31,157,85,0); } 100% { box-shadow:0 0 0 0 rgba(31,157,85,0); } }
     .bchip { display:inline-flex; align-items:center; gap:4px; padding:4px 9px; border:1px solid transparent; border-radius:14px; cursor:pointer; font:11px Arial,sans-serif; white-space:nowrap; background:none; }
     .bchip.active { color:#17633f; background:#e3f3e9; border-color:#c4e5d0; }
     .bchip.active:hover { background:#d2ecdc; }
@@ -145,6 +152,7 @@
 
       <div class="toolbar">
         <input id="user-filter" type="search" placeholder="Filter users" aria-label="Filter users">
+        <label class="check"><input id="logged-in-only" type="checkbox"> Logged in now</label>
         <button id="new-user" class="btn teal" type="button">New user</button>
       </div>
       <p id="users-status" class="status" role="status">Loading...</p>
@@ -263,18 +271,30 @@
   function renderUsers() {
     renderBranchStrip();
     const query = $('#user-filter').value.trim().toLowerCase();
-    const rows = users.filter(user => !query || `${user.username} ${user.real_name}`.toLowerCase().includes(query));
+    // Where each user is logged in now: their open shifts (Quantum opens a shift when the user starts at a branch).
+    const today = ymd(new Date());
+    const openShifts = {};
+    shifts.filter(shift => !shift.is_closed).forEach(shift => {
+      (openShifts[shift.username.toLowerCase()] = openShifts[shift.username.toLowerCase()] || []).push(shift);
+    });
+    const loggedInOnly = $('#logged-in-only').checked;
+    const rows = users.filter(user => (!query || `${user.username} ${user.real_name}`.toLowerCase().includes(query))
+      && (!loggedInOnly || (openShifts[user.username.toLowerCase()] || []).length));
+    const hereNow = users.filter(user => (openShifts[user.username.toLowerCase()] || []).some(shift => shift.shift_date === today)).length;
     const reported = branches.filter(branch => branch.reported_at).length;
-    $('#users-status').textContent = `${users.length} user(s). ${reported} of ${branches.length} branch(es) have reported their users.`;
+    $('#users-status').textContent = `${users.length} user(s), ${hereNow} logged in now. ${reported} of ${branches.length} branch(es) have reported their users.`;
     if (!rows.length) {
       $('#users-table').innerHTML = `<p class="empty">${users.length ? 'No users match your filter.' : 'No POS users reported yet. A branch reports its users once its POSViewer has a branch key.'}</p>`;
       return;
     }
-    $('#users-table').innerHTML = `<table class="users"><thead><tr><th style="width:20%">User</th><th style="width:12%">Role</th><th>Can log in at</th><th style="width:290px"></th></tr></thead><tbody>${rows.map(user => {
+    $('#users-table').innerHTML = `<table class="users"><thead><tr><th style="width:16%">User</th><th style="width:9%">Role</th><th style="width:22%">Logged in at</th><th>Can log in at</th><th style="width:290px"></th></tr></thead><tbody>${rows.map(user => {
       const known = branches.map(branch => branch.name).filter(name => user.branches[name] && (user.branches[name].state !== 'absent' || user.branches[name].pending));
       return `<tr>
         <td><div class="name">${escapeHtml(user.username)}</div><div class="muted">${escapeHtml(user.real_name)}</div></td>
         <td>${user.is_admin ? '<span class="pill admin">Admin</span> ' : ''}${user.is_supervisor ? '<span class="pill sup">Supervisor</span>' : ''}${!user.is_admin && !user.is_supervisor ? '<span class="muted">Cashier</span>' : ''}</td>
+        <td>${(openShifts[user.username.toLowerCase()] || []).sort((a, b) => b.shift_date - a.shift_date || b.start_time - a.start_time).map(shift => shift.shift_date === today
+          ? `<span class="here" title="Shift ${escapeHtml(shift.shift_name)} open since ${formatTime(shift.start_time)}">${escapeHtml(shift.branch)} <small>${escapeHtml(shift.shift_name)} · since ${formatTime(shift.start_time)}</small></span>`
+          : `<span class="here stale" title="This shift was not closed">${escapeHtml(shift.branch)} <small>open since ${formatDate(shift.shift_date)}</small></span>`).join('') || '<span class="muted">Not logged in</span>'}</td>
         <td><div class="bchips">${known.map(name => branchChip(user, name)).join('')}<button type="button" class="bchip add" data-edit="${escapeHtml(user.username)}" title="Add this user to another branch">+ Branch</button></div></td>
         <td><div class="user-actions"><button class="btn small ghost" data-edit="${escapeHtml(user.username)}">Edit</button><button class="btn small ghost" data-password="${escapeHtml(user.username)}">Password</button><button class="btn small danger" data-delete="${escapeHtml(user.username)}">Delete</button></div></td>
       </tr>`;
@@ -537,6 +557,7 @@
   }
 
   $('#user-filter').addEventListener('input', renderUsers);
+  $('#logged-in-only').addEventListener('change', renderUsers);
   load();
   setInterval(() => { if (!document.querySelector('dialog[open]')) load(); }, 30000);
 </script>
