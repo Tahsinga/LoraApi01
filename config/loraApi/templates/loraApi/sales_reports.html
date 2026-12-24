@@ -71,6 +71,26 @@
     .paper .ind { padding-left:12px; }
     .paper .l-bold.ind { color:var(--teal-dark); }
     .empty { margin:18px 0 0; padding:26px; color:var(--muted); background:#fbfcfa; border:1px dashed #cbd7d2; border-radius:6px; font:12px Arial,sans-serif; text-align:center; }
+    /* Branch totals */
+    .overview-head { display:flex; justify-content:space-between; align-items:flex-start; gap:12px; flex-wrap:wrap; }
+    .live { display:inline-flex; align-items:center; gap:7px; padding:6px 10px; color:var(--teal-dark); background:rgba(231,242,238,.86); border:1px solid #d6e6e0; border-radius:999px; font:700 10px Arial,sans-serif; text-transform:uppercase; }
+    .live::before { content:''; width:8px; height:8px; border-radius:50%; background:#9aa9a4; }
+    .live.on::before { background:#1f9d55; box-shadow:0 0 0 0 rgba(31,157,85,.5); animation:pulse 1.8s infinite; }
+    @keyframes pulse { 70% { box-shadow:0 0 0 7px rgba(31,157,85,0); } 100% { box-shadow:0 0 0 0 rgba(31,157,85,0); } }
+    .branch-table td.num, .branch-table th.num { text-align:right; font-variant-numeric:tabular-nums; }
+    .branch-table td.total { color:var(--teal-dark); font:700 15px Arial,sans-serif; }
+    .branch-table tr.no-data td { color:var(--muted); }
+    .branch-table tr.no-data td.total { color:#b5c0bc; font-weight:700; }
+    .branch-table tfoot td { padding-top:12px; border-bottom:0; border-top:2px solid #d6e6e0; font:700 12px Arial,sans-serif; text-transform:uppercase; }
+    .branch-table tfoot td.total { font-size:17px; }
+    .branch-table .bname { font:700 12px Arial,sans-serif; color:var(--ink); }
+    .dot { display:inline-flex; align-items:center; gap:6px; font:700 10px Arial,sans-serif; text-transform:uppercase; }
+    .dot::before { content:''; width:7px; height:7px; border-radius:50%; background:#c4cfcb; }
+    .dot.on { color:#17633f; }
+    .dot.on::before { background:#1f9d55; }
+    .dot.off { color:var(--muted); }
+    .bar-fill { height:5px; margin-top:5px; background:#e8eeea; border-radius:3px; overflow:hidden; }
+    .bar-fill span { display:block; height:100%; background:var(--teal); border-radius:3px; }
     /* Print history */
     table { width:100%; border-collapse:collapse; font:12px Arial,sans-serif; }
     th { padding:8px 10px; color:var(--muted); border-bottom:1px solid var(--line); font:700 10px Arial,sans-serif; letter-spacing:1px; text-align:left; text-transform:uppercase; }
@@ -98,6 +118,10 @@
   </header>
   <main>
     <p class="intro">Each branch's POS sends its end-of-day sales report to Lora as the day goes on, and every day is kept. Pick a day, the branches and a user to see the report, then choose which branch's printer prints it. Amounts are tax inclusive, as on the till.</p>
+    <section class="panel">
+      <div class="overview-head"><div><h2>Branch totals</h2><p id="overview-sub" class="sub">Sales per branch for the day, tax inclusive, with returns taken off.</p></div><span id="live-badge" class="live">Live</span></div>
+      <div id="branch-overview"></div>
+    </section>
     <section class="panel">
       <h2>Run a report</h2>
       <p class="sub">The report is the same as the end-of-day report the POS prints: totals per user and payment method, returns already taken off, and cancelled invoices.</p>
@@ -191,9 +215,26 @@
     }
     $('#print-reports').disabled = !reports.length || !printers.length;
 
+    renderOverview();
     $('#print-jobs').innerHTML = state.jobs.length
       ? `<table><thead><tr><th>Report</th><th>Printer</th><th>Status</th><th>Asked by</th><th></th></tr></thead><tbody>${state.jobs.map(job => `<tr><td>${escapeHtml(job.report_branch)} · ${escapeHtml(job.report_date)}${job.cashier ? ` · ${escapeHtml(job.cashier)}` : ''}<small>${escapeHtml(job.cashier ? 'User sales report' : 'End-of-day sales report')}</small></td><td>${escapeHtml(job.print_branch)}</td><td><span class="state ${escapeHtml(job.status)}">${escapeHtml(job.status === 'sent' ? 'printing' : job.status)}</span>${job.error ? `<small>${escapeHtml(job.error)}</small>` : ''}</td><td>${escapeHtml(job.requested_by)}<small>${escapeHtml(stamp(job.requested_at))}</small></td><td>${job.status === 'pending' ? `<button class="chip" type="button" data-cancel="${escapeHtml(job.id)}">Cancel</button>` : ''}</td></tr>`).join('')}</tbody></table>`
       : '<p class="empty">No reports printed from Lora yet.</p>';
+  }
+
+  function renderOverview() {
+    const number = value => Number(String(value || '0').replace(/,/g, ''));
+    const money = value => value.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    const rows = [...state.branches].sort((a, b) => (b.has_data - a.has_data) || (number(b.total_usd) - number(a.total_usd)) || a.name.localeCompare(b.name));
+    const top = Math.max(1, ...rows.map(branch => number(branch.total_usd)));
+    const withData = rows.filter(branch => branch.has_data);
+    const grand = withData.reduce((sum, branch) => sum + number(branch.total_usd), 0);
+    const receipts = withData.reduce((sum, branch) => sum + branch.receipts, 0);
+    const isToday = state.date === state.today;
+    const badge = $('#live-badge');
+    badge.className = `live${isToday ? ' on' : ''}`;
+    badge.textContent = isToday ? 'Live · updates every 15 s' : `Saved day · ${state.date}`;
+    $('#overview-sub').textContent = `${isToday ? 'Today' : state.date}: ${withData.length} of ${rows.length} branches have sent sales. Tax inclusive, returns taken off.`;
+    $('#branch-overview').innerHTML = `<table class="branch-table"><thead><tr><th>Branch</th><th>POS</th><th class="num">Total (USD)</th><th class="num">Receipts</th><th class="num">Users</th><th>Last update</th><th></th></tr></thead><tbody>${rows.map(branch => `<tr class="${branch.has_data ? '' : 'no-data'}"><td><span class="bname">${escapeHtml(branch.name)}</span>${branch.has_data ? `<div class="bar-fill"><span style="width:${Math.round(number(branch.total_usd) / top * 100)}%"></span></div>` : ''}</td><td><span class="dot ${branch.online ? 'on' : 'off'}">${branch.online ? 'Online' : 'Offline'}</span></td><td class="num total">${branch.has_data ? escapeHtml(branch.total_usd) : '—'}</td><td class="num">${branch.has_data ? branch.receipts.toLocaleString() : '—'}</td><td class="num">${branch.has_data ? branch.users : '—'}</td><td>${branch.has_data ? escapeHtml(stamp(branch.updated_at)) : (branch.can_print ? 'No sales sent yet' : 'No branch key')}</td><td>${branch.has_data ? `<button class="chip" type="button" data-only-branch="${escapeHtml(branch.name)}">View report</button>` : ''}</td></tr>`).join('')}</tbody><tfoot><tr><td>All branches</td><td></td><td class="num total">${money(grand)}</td><td class="num">${receipts.toLocaleString()}</td><td></td><td colspan="2"></td></tr></tfoot></table>`;
   }
 
   async function load() {
@@ -251,6 +292,14 @@
       load();
       return;
     }
+    const onlyBranch = event.target.closest('[data-only-branch]');
+    if (onlyBranch) {
+      selectedBranches = new Set([onlyBranch.dataset.onlyBranch]);
+      localStorage.setItem('lora.salesReports.branches', JSON.stringify([...selectedBranches]));
+      await load();
+      document.querySelector('#report-slips').scrollIntoView({ behavior: 'smooth', block: 'start' });
+      return;
+    }
     const dateChip = event.target.closest('[data-date]');
     if (dateChip) { dateInput.value = dateChip.dataset.date; setNote(''); load(); return; }
     const printOne = event.target.closest('[data-print-one]');
@@ -262,7 +311,8 @@
     }
   });
   load();
-  setInterval(load, 30000);
+  // Today's figures change as the tills sell; saved days only change after a late return.
+  setInterval(() => { if (!document.hidden) load(); }, 15000);
 </script>
 {% include 'loraApi/_bandwidth_meter.html' %}
 </body>

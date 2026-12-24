@@ -6671,7 +6671,14 @@ def sales_reports_api(request):
         wanted = {name.casefold() for name in sales_report_branches(request.GET.get('branches'))}
         days = list(BranchSalesDay.objects.filter(sale_date=report_date).order_by('branch'))
         keyed = {item.branch.casefold() for item in BranchApiKey.objects.all()}
-        branch_names = sorted({*known_branch_names(), *(day.branch for day in days)}, key=str.casefold)
+        hidden = hidden_main_stock_branches()
+        with_data = {day.branch.casefold() for day in days}
+        branch_names = sorted(
+            {name for name in {*known_branch_names(), *(day.branch for day in days)} if name.strip().lower() not in hidden or name.casefold() in with_data},
+            key=str.casefold,
+        )
+        online_since = timezone.now() - timedelta(seconds=BRANCH_ONLINE_SECONDS)
+        online = {name.strip().casefold() for name in BranchHeartbeat.objects.filter(last_seen__gte=online_since).values_list('branch', flat=True)}
         by_branch = {day.branch.casefold(): day for day in days}
         reports = []
         users = set()
@@ -6699,6 +6706,8 @@ def sales_reports_api(request):
                     'receipts': by_branch[name.casefold()].receipts if name.casefold() in by_branch else 0,
                     'updated_at': by_branch[name.casefold()].updated_at.isoformat() if name.casefold() in by_branch else None,
                     'can_print': name.casefold() in keyed,
+                    'online': name.strip().casefold() in online,
+                    'users': len(by_branch[name.casefold()].cashiers or []) if name.casefold() in by_branch else 0,
                 }
                 for name in branch_names
             ],
