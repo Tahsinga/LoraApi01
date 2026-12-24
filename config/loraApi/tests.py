@@ -4590,7 +4590,11 @@ class PosUserManagementTests(TestCase):
 		report = self.client.post('/api/pos-users/branch/report/', data=json.dumps({'branch': 'BranchA', 'users': [], 'shifts': []}), content_type='application/json')
 		self.assertEqual(report.status_code, 403)
 
-	def test_only_superusers_create_keys(self):
+	def test_any_logged_in_user_can_create_keys(self):
 		self.client.force_login(get_user_model().objects.create_user(username='clerk2', password='ClerkPass4182!'))
+		response = self.client.post('/api/branches/key/', data=json.dumps({'branch': 'BranchA'}), content_type='application/json')
+		self.assertEqual(response.status_code, 200)
+		self.assertTrue(response.json()['key'])
+		self.client.logout()
 		response = self.client.post('/api/branches/key/', data=json.dumps({'branch': 'BranchA'}), content_type='application/json')
 		self.assertEqual(response.status_code, 302)

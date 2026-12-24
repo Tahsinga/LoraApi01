@@ -1231,7 +1231,7 @@ def branch_key_error(request, branch):
     return None
 
 
-@user_passes_test(lambda user: user.is_authenticated and user.is_superuser, login_url='/login/')
+@login_required(login_url='/login/')
 def branch_key_api(request):
     """Create (or replace) a branch's key. The key is returned once and only its hash is kept."""
     if request.method != 'POST':

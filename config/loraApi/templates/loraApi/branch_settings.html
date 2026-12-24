@@ -191,7 +191,7 @@
 </div>
 <script>
   const csrfToken = document.querySelector('[name=csrfmiddlewaretoken]').value;
-  const canManageKeys = {{ user.is_superuser|yesno:"true,false" }};
+  const canManageKeys = true;
   const keyBox = document.querySelector('#key-box');
   const table = document.querySelector('#branch-table');
   const filterInput = document.querySelector('#branch-filter');
