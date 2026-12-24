@@ -218,6 +218,12 @@ public sealed class BranchSyncDashboardForm : Form
                 await SyncProductCaseLinksAsync(client, branchName);
             }
 
+            if (!_midnightShiftsCheckedAt.HasValue || DateTimeOffset.UtcNow - _midnightShiftsCheckedAt.Value >= TimeSpan.FromMinutes(1))
+            {
+                _midnightShiftsCheckedAt = DateTimeOffset.UtcNow;
+                await CloseShiftsAtMidnightAsync();
+            }
+
             await SyncPosUsersAsync(client, branchName);
             await PrintSalesReportJobsAsync(client, branchName);
             await PublishSalesDaysAsync(client, branchName);
@@ -912,6 +918,88 @@ public sealed class BranchSyncDashboardForm : Form
 
     // POS users and shifts managed from the Lora "POS users and shifts" page. Uses the same
     // stored procedures and password encryption as Quantum's own Users and shift screens.
+    private DateTimeOffset? _midnightShiftsCheckedAt;
+
+    // Every shift closes at midnight, except admins' shifts. The till looks up the
+    // shift for today's date, so the same user simply starts a new shift next day.
+    // Quantum's till dates a shift started after midnight but before the first
+    // shift's start time with yesterday's date: those are left open until that
+    // first shift starts, so a night cashier is not closed out straight away.
+    private async Task CloseShiftsAtMidnightAsync()
+    {
+        try
+        {
+            using var connection = new SqlConnection(_settings.BuildConnectionString());
+            await connection.OpenAsync();
+            var today = Convert.ToInt32(DateTime.Today.ToString("yyyyMMdd", CultureInfo.InvariantCulture), CultureInfo.InvariantCulture);
+            var now = Convert.ToInt32(DateTime.Now.ToString("HHmm", CultureInfo.InvariantCulture), CultureInfo.InvariantCulture);
+            var firstShiftStart = 0;
+            try
+            {
+                using var first = StoredProcedure(connection, "GetFirstShiftStartTime");
+                using var reader = await first.ExecuteReaderAsync();
+                if (await reader.ReadAsync() && reader.FieldCount > 0)
+                {
+                    var column = Enumerable.Range(0, reader.FieldCount).FirstOrDefault(i => string.Equals(reader.GetName(i), "starttime", StringComparison.OrdinalIgnoreCase));
+                    if (!reader.IsDBNull(column) && double.TryParse(Convert.ToString(reader.GetValue(column), CultureInfo.InvariantCulture), NumberStyles.Any, CultureInfo.InvariantCulture, out var start))
+                    {
+                        firstShiftStart = (int)Math.Round(start);
+                    }
+                }
+            }
+            catch (SqlException)
+            {
+                firstShiftStart = 0;
+            }
+
+            var open = new List<(int ShiftDate, string User, string Name, int StartTime)>();
+            using (var command = new SqlCommand(@"
+                IF OBJECT_ID('dbo.ShiftDetail') IS NOT NULL
+                    SELECT sd.ShiftDate, sd.ShiftUser, ISNULL(sd.ShiftName, ''), ISNULL(sd.StartTime, 0)
+                    FROM [dbo].[ShiftDetail] sd
+                    WHERE ISNULL(sd.IsClosed, 0) = 0 AND sd.ShiftDate < @today
+                      AND NOT EXISTS (SELECT 1 FROM [dbo].[Users] u WHERE u.Username = sd.ShiftUser AND ISNULL(u.IsAdmin, 0) <> 0);", connection) { CommandTimeout = BranchSqlCommandTimeoutSeconds })
+            {
+                command.Parameters.AddWithValue("@today", today);
+                using var reader = await command.ExecuteReaderAsync();
+                while (reader.FieldCount > 0 && await reader.ReadAsync())
+                {
+                    open.Add((Convert.ToInt32(reader.GetValue(0), CultureInfo.InvariantCulture), reader.GetValue(1)?.ToString() ?? string.Empty,
+                        reader.GetValue(2)?.ToString() ?? string.Empty, (int)Math.Round(Convert.ToDouble(reader.GetValue(3), CultureInfo.InvariantCulture))));
+                }
+            }
+
+            var yesterday = Convert.ToInt32(DateTime.Today.AddDays(-1).ToString("yyyyMMdd", CultureInfo.InvariantCulture), CultureInfo.InvariantCulture);
+            var stillLastNight = firstShiftStart > 0 && now < firstShiftStart;
+            if (open.Count == 0)
+            {
+                return;
+            }
+
+            var coid = await GetQuantumCompanyIdAsync(connection);
+            foreach (var shift in open)
+            {
+                if (stillLastNight && shift.ShiftDate == yesterday && shift.StartTime < firstShiftStart)
+                {
+                    continue; // started after midnight: Quantum still counts it as yesterday's shift
+                }
+
+                using var close = StoredProcedure(connection, "CloseShift");
+                close.Parameters.AddWithValue("coid", coid);
+                close.Parameters.AddWithValue("shiftdate", shift.ShiftDate);
+                close.Parameters.AddWithValue("shiftuser", shift.User);
+                close.Parameters.AddWithValue("shiftname", shift.Name);
+                close.Parameters.AddWithValue("endtime", 2359);
+                await close.ExecuteNonQueryAsync();
+                _syncQueueListBox.Items.Insert(0, $"[{DateTime.Now:HH:mm:ss}] ✓ [SHIFTS] Closed {shift.User}'s {shift.Name} shift of {shift.ShiftDate} at midnight.");
+            }
+        }
+        catch (Exception ex)
+        {
+            _syncQueueListBox.Items.Insert(0, $"[{DateTime.Now:HH:mm:ss}] WARNING: [SHIFTS] Midnight shift close failed: {ex.Message}");
+        }
+    }
+
     private async Task SyncPosUsersAsync(HttpClient client, string branchName)
     {
         try
