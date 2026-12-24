@@ -86,6 +86,7 @@
     .here { display:inline-flex; align-items:center; gap:6px; margin:0 4px 4px 0; padding:4px 9px; color:#0b5b37; background:#d4f0e1; border-radius:999px; font:700 10px Arial,sans-serif; text-transform:uppercase; white-space:nowrap; }
     .here::before { content:''; width:7px; height:7px; border-radius:50%; background:#1f9d55; box-shadow:0 0 0 0 rgba(31,157,85,.5); animation:here-pulse 1.8s infinite; }
     .here small { color:#3f7d5e; font:700 9px Arial,sans-serif; text-transform:none; }
+    .here.past::before { animation:none; }
     .here.stale { color:#8a5a00; background:#fff1c7; }
     .here.stale::before { background:#d9a21b; animation:none; }
     .here.stale small { color:#8a6a1d; }
@@ -153,7 +154,8 @@
       <div class="toolbar">
         <input id="user-filter" type="search" placeholder="Filter users" aria-label="Filter users">
         <select id="can-login-filter" aria-label="Can log in at"><option value="">Can log in at: any branch</option></select>
-        <label class="check"><input id="logged-in-only" type="checkbox"> Logged in now</label>
+        <select id="logged-in-filter" aria-label="Logged in at"><option value="">Logged in: any user</option></select>
+        <input id="logged-date" type="date" aria-label="Logged in on this day" title="See who was logged in where on this day">
         <button id="new-user" class="btn teal" type="button">New user</button>
       </div>
       <p id="users-status" class="status" role="status">Loading...</p>
@@ -274,34 +276,47 @@
     const query = $('#user-filter').value.trim().toLowerCase();
     // Where each user is logged in now: their open shifts (Quantum opens a shift when the user starts at a branch).
     const today = ymd(new Date());
+    const dayValue = $('#logged-date').value;
+    const day = dayValue ? Number(dayValue.replaceAll('-', '')) : today;
+    const isToday = day === today;
+    const dayText = isToday ? 'now' : `on ${formatDate(day)}`;
+    // Today: shifts still open (logged in now). Another day: every shift of that day.
     const openShifts = {};
-    shifts.filter(shift => !shift.is_closed).forEach(shift => {
+    shifts.filter(shift => isToday ? !shift.is_closed : shift.shift_date === day).forEach(shift => {
       (openShifts[shift.username.toLowerCase()] = openShifts[shift.username.toLowerCase()] || []).push(shift);
     });
-    const loggedInOnly = $('#logged-in-only').checked;
+    const loggedSelect = $('#logged-in-filter');
+    const chosenLogged = loggedSelect.value;
+    loggedSelect.innerHTML = '<option value="">Logged in: any user</option><option value="*">Logged in ${dayText}: any branch</option>' + branches.map(branch => `<option value="${escapeHtml(branch.name)}">Logged in ${dayText} at: ${escapeHtml(branch.name)}</option>`).join('');
+    loggedSelect.value = chosenLogged === '*' || branches.some(branch => branch.name === chosenLogged) ? chosenLogged : '';
+    const loggedAt = loggedSelect.value;
+    const loggedInOnly = Boolean(loggedAt);
+    const isLoggedIn = user => (openShifts[user.username.toLowerCase()] || []).some(shift => shift.shift_date === day && (loggedAt === '*' || shift.branch === loggedAt));
     const branchSelect = $('#can-login-filter');
     const chosenBranch = branchSelect.value;
     branchSelect.innerHTML = '<option value="">Can log in at: any branch</option>' + branches.map(branch => `<option value="${escapeHtml(branch.name)}">Can log in at: ${escapeHtml(branch.name)}</option>`).join('');
     branchSelect.value = branches.some(branch => branch.name === chosenBranch) ? chosenBranch : '';
     const canLoginAt = branchSelect.value;
     const rows = users.filter(user => (!query || `${user.username} ${user.real_name}`.toLowerCase().includes(query))
-      && (!loggedInOnly || (openShifts[user.username.toLowerCase()] || []).length)
+      && (!loggedInOnly || isLoggedIn(user))
       && (!canLoginAt || isAllowed(user, canLoginAt)));
-    const hereNow = users.filter(user => (openShifts[user.username.toLowerCase()] || []).some(shift => shift.shift_date === today)).length;
+    const hereNow = users.filter(user => (openShifts[user.username.toLowerCase()] || []).some(shift => shift.shift_date === day)).length;
     const reported = branches.filter(branch => branch.reported_at).length;
-    $('#users-status').textContent = `${canLoginAt || query || loggedInOnly ? `Showing ${rows.length} of ` : ''}${users.length} user(s), ${hereNow} logged in now. ${reported} of ${branches.length} branch(es) have reported their users.`;
+    $('#users-status').textContent = `${canLoginAt || query || loggedInOnly ? `Showing ${rows.length} of ` : ''}${users.length} user(s), ${hereNow} logged in ${dayText}. ${reported} of ${branches.length} branch(es) have reported their users.`;
     if (!rows.length) {
       $('#users-table').innerHTML = `<p class="empty">${users.length ? 'No users match your filter.' : 'No POS users reported yet. A branch reports its users once its POSViewer has a branch key.'}</p>`;
       return;
     }
-    $('#users-table').innerHTML = `<table class="users"><thead><tr><th style="width:16%">User</th><th style="width:9%">Role</th><th style="width:22%">Logged in at</th><th>Can log in at</th><th style="width:290px"></th></tr></thead><tbody>${rows.map(user => {
+    $('#users-table').innerHTML = `<table class="users"><thead><tr><th style="width:16%">User</th><th style="width:9%">Role</th><th style="width:22%">Logged in at${isToday ? '' : ` on ${formatDate(day)}`}</th><th>Can log in at</th><th style="width:290px"></th></tr></thead><tbody>${rows.map(user => {
       const known = branches.map(branch => branch.name).filter(name => user.branches[name] && (user.branches[name].state !== 'absent' || user.branches[name].pending));
       return `<tr>
         <td><div class="name">${escapeHtml(user.username)}</div><div class="muted">${escapeHtml(user.real_name)}</div></td>
         <td>${user.is_admin ? '<span class="pill admin">Admin</span> ' : ''}${user.is_supervisor ? '<span class="pill sup">Supervisor</span>' : ''}${!user.is_admin && !user.is_supervisor ? '<span class="muted">Cashier</span>' : ''}</td>
-        <td>${(openShifts[user.username.toLowerCase()] || []).sort((a, b) => b.shift_date - a.shift_date || b.start_time - a.start_time).map(shift => shift.shift_date === today
+        <td>${(openShifts[user.username.toLowerCase()] || []).sort((a, b) => b.shift_date - a.shift_date || b.start_time - a.start_time).map(shift => !isToday
+          ? `<span class="here past${shift.is_closed ? '' : ' stale'}" title="Shift ${escapeHtml(shift.shift_name)} of ${formatDate(shift.shift_date)}">${escapeHtml(shift.branch)} <small>${escapeHtml(shift.shift_name)} · since ${formatTime(shift.start_time)}${shift.is_closed ? ` · until ${formatTime(shift.end_time)}` : ' · not closed'}</small></span>`
+          : shift.shift_date === today
           ? `<span class="here" title="Shift ${escapeHtml(shift.shift_name)} open since ${formatTime(shift.start_time)}">${escapeHtml(shift.branch)} <small>${escapeHtml(shift.shift_name)} · since ${formatTime(shift.start_time)}</small></span>`
-          : `<span class="here stale" title="This shift was not closed">${escapeHtml(shift.branch)} <small>open since ${formatDate(shift.shift_date)}</small></span>`).join('') || '<span class="muted">Not logged in</span>'}</td>
+          : `<span class="here stale" title="This shift was not closed">${escapeHtml(shift.branch)} <small>open since ${formatDate(shift.shift_date)}</small></span>`).join('') || `<span class="muted">Not logged in${isToday ? '' : ' that day'}</span>`}</td>
         <td><div class="bchips">${known.map(name => branchChip(user, name)).join('')}<button type="button" class="bchip add" data-edit="${escapeHtml(user.username)}" title="Add this user to another branch">+ Branch</button></div></td>
         <td><div class="user-actions"><button class="btn small ghost" data-edit="${escapeHtml(user.username)}">Edit</button><button class="btn small ghost" data-password="${escapeHtml(user.username)}">Password</button><button class="btn small danger" data-delete="${escapeHtml(user.username)}">Delete</button></div></td>
       </tr>`;
@@ -544,7 +559,8 @@
   // ---------- Load ----------
   async function load() {
     try {
-      const response = await fetch(`/api/pos-users/?_=${Date.now()}`, { cache: 'no-store' });
+      const loggedDay = $('#logged-date').value;
+      const response = await fetch(`/api/pos-users/?logged_date=${encodeURIComponent(loggedDay)}&_=${Date.now()}`, { cache: 'no-store' });
       const data = await response.json();
       if (!response.ok) throw new Error(data.message || 'Could not load POS users.');
       branches = data.branches || [];
@@ -564,8 +580,15 @@
   }
 
   $('#user-filter').addEventListener('input', renderUsers);
-  $('#logged-in-only').addEventListener('change', renderUsers);
+  $('#logged-in-filter').addEventListener('change', renderUsers);
   $('#can-login-filter').addEventListener('change', renderUsers);
+  (function () {
+    const now = new Date();
+    const value = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+    $('#logged-date').value = value;
+    $('#logged-date').max = value;
+  })();
+  $('#logged-date').addEventListener('change', () => { renderUsers(); load(); });
   load();
   setInterval(() => { if (!document.querySelector('dialog[open]')) load(); }, 30000);
 </script>

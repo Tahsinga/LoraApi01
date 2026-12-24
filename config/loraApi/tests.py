@@ -4510,6 +4510,19 @@ class PosUserManagementTests(TestCase):
 	def branch_commands(self, branch):
 		return self.client.get(f'/api/pos-users/branch/?branch={branch}', HTTP_X_LORA_BRANCH_KEY=self.keys[branch]).json()['commands']
 
+	def test_older_shifts_are_kept_and_can_be_looked_up_by_day(self):
+		from loraApi.models import BranchShift
+		old_day = int((timezone.localdate() - timedelta(days=20)).strftime('%Y%m%d'))
+		BranchShift.objects.create(branch='BranchA', username='mary', shift_name='Day', shift_date=old_day, start_time=730, end_time=1700, is_closed=True)
+		today = int(timezone.localdate().strftime('%Y%m%d'))
+		self.report('BranchA', [{'username': 'mary', 'real_name': 'Mary M', 'is_active': True}], [
+			{'username': 'mary', 'shift_name': 'Night', 'shift_date': today, 'start_time': 1800, 'end_time': 0, 'is_closed': False},
+		])
+		self.assertEqual(sorted(BranchShift.objects.filter(branch='BranchA').values_list('shift_name', flat=True)), ['Day', 'Night'])
+		self.assertNotIn(old_day, [shift['shift_date'] for shift in self.client.get('/api/pos-users/').json()['shifts']])
+		shifts = self.client.get(f'/api/pos-users/?logged_date={old_day}').json()['shifts']
+		self.assertIn((old_day, 'BranchA', 730, 1700), [(s['shift_date'], s['branch'], s['start_time'], s['end_time']) for s in shifts])
+
 	def test_page_is_admin_only(self):
 		self.assertEqual(self.client.get('/pos-users/').status_code, 200)
 		staff = get_user_model().objects.create_user(username='clerk', password='ClerkPass4182!')

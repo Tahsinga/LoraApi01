@@ -6078,6 +6078,7 @@ def confirm_deletion(request):
 
 POS_COMMAND_EXPIRY_DAYS = 7
 POS_SHIFT_DAYS = 7
+POS_SHIFT_HISTORY_DAYS = 400
 
 
 def pos_command_public_payload(command):
@@ -6220,6 +6221,14 @@ def pos_users_api(request):
             state['pending'] = {'save_user': 'allow', 'deactivate_user': 'block', 'delete_user': 'delete'}[command.action]
 
         shift_cutoff = int((timezone.localdate() - timedelta(days=POS_SHIFT_DAYS - 1)).strftime('%Y%m%d'))
+        # The users page can look back at who was logged in where on an older day.
+        try:
+            logged_date = int(str(request.GET.get('logged_date', '')).replace('-', '') or 0)
+        except ValueError:
+            logged_date = 0
+        shift_filter = Q(shift_date__gte=shift_cutoff)
+        if 19000101 <= logged_date < shift_cutoff:
+            shift_filter |= Q(shift_date=logged_date)
         shifts = [
             {
                 'branch': canonical.get(shift.branch.strip().lower(), shift.branch.strip()),
@@ -6230,7 +6239,7 @@ def pos_users_api(request):
                 'end_time': shift.end_time,
                 'is_closed': shift.is_closed,
             }
-            for shift in exclude_hidden_branches(BranchShift.objects.filter(shift_date__gte=shift_cutoff)).order_by('-shift_date', '-start_time')[:2000]
+            for shift in exclude_hidden_branches(BranchShift.objects.filter(shift_filter)).order_by('-shift_date', '-start_time')[:3000]
         ]
         recent = exclude_hidden_branches(PosUserCommand.objects.all()).order_by('-created_at')[:100]
         return JsonResponse({
@@ -6477,7 +6486,13 @@ def report_branch_pos_users(request):
     with transaction.atomic():
         BranchPosUser.objects.filter(branch__iexact=branch).delete()
         BranchPosUser.objects.bulk_create(user_rows.values(), batch_size=500)
-        BranchShift.objects.filter(branch__iexact=branch).delete()
+        # A branch sends its last week of shifts: replace only that week, so older
+        # days stay and the users page can look back at who was logged in where.
+        window_start = int((timezone.localdate() - timedelta(days=POS_SHIFT_DAYS - 1)).strftime('%Y%m%d'))
+        if shift_rows:
+            window_start = min(window_start, min(row.shift_date for row in shift_rows))
+        history_start = int((timezone.localdate() - timedelta(days=POS_SHIFT_HISTORY_DAYS)).strftime('%Y%m%d'))
+        BranchShift.objects.filter(branch__iexact=branch).filter(Q(shift_date__gte=window_start) | Q(shift_date__lt=history_start)).delete()
         BranchShift.objects.bulk_create(shift_rows, batch_size=500)
         report = BranchPosReport.objects.filter(branch__iexact=branch).first() or BranchPosReport(branch=branch)
         report.save()
