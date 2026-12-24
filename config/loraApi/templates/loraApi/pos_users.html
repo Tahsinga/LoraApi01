@@ -110,7 +110,7 @@
 <div class="shell">
   <header>
     <div class="page-title"><p class="eyebrow">Lora operations</p><h1>POS users and shifts</h1></div>
-    <nav class="nav" aria-label="Main navigation"><a class="nav-link" href="/stock/">Main stock</a><a class="nav-link" href="/stock/product-matrix/">Branch stock matrix</a><a class="nav-link" href="/stock/movement-adjustments/">Movement adjustments</a><a class="nav-link" href="/stock/movements/history/">Product movements</a><a class="nav-link" href="/stock/restore/">Branch restore</a><a class="nav-link" href="/products/deleted/">Deleted products</a><a class="nav-link" href="/products/case-links/">Parent / child</a>{% if user.is_superuser %}<a class="nav-link" href="/pos-users/" aria-current="page">POS users</a>{% endif %}<a class="nav-link" href="/products/renamed/">Renamed products</a><a class="nav-link" href="/">Sale control</a><a class="nav-link" href="/history/">Cancellation history</a><a class="nav-link" href="/stock/settings/">Settings</a>{% if user.is_superuser %}<a class="nav-link" href="/users/">User accounts</a>{% endif %}<form method="post" action="/logout/" class="logout-form">{% csrf_token %}<button type="submit" class="logout-button">Sign out</button></form></nav>
+    <nav class="nav" aria-label="Main navigation"><a class="nav-link" href="/stock/">Main stock</a><a class="nav-link" href="/stock/product-matrix/">Branch stock matrix</a><a class="nav-link" href="/stock/movement-adjustments/">Movement adjustments</a><a class="nav-link" href="/stock/movements/history/">Product movements</a><a class="nav-link" href="/stock/restore/">Branch restore</a><a class="nav-link" href="/products/deleted/">Deleted products</a><a class="nav-link" href="/products/case-links/">Parent / child</a>{% if user.is_superuser %}<a class="nav-link" href="/pos-users/" aria-current="page">POS users</a>{% endif %}<a class="nav-link" href="/products/renamed/">Renamed products</a><a class="nav-link" href="/sales/reports/">Sales reports</a><a class="nav-link" href="/">Sale control</a><a class="nav-link" href="/history/">Cancellation history</a><a class="nav-link" href="/stock/settings/">Settings</a>{% if user.is_superuser %}<a class="nav-link" href="/users/">User accounts</a>{% endif %}<form method="post" action="/logout/" class="logout-form">{% csrf_token %}<button type="submit" class="logout-button">Sign out</button></form></nav>
   </header>
   <main>
     <p class="intro">Create Quantum POS users, choose the branches they can log in at, change passwords and manage shifts at every branch.</p>
@@ -486,6 +486,7 @@
       $('#shifts-status').textContent = error.message;
     }
   });
+  (function () { const now = new Date(); $('#shift-date').value = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`; })();
   ['#shift-branch', '#shift-date', '#shift-open-only'].forEach(selector => $(selector).addEventListener('change', renderShifts));
 
   // ---------- Change log ----------

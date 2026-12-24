@@ -45,7 +45,7 @@
 <div class="shell">
   <header>
     <div><p class="eyebrow">Lora operations</p><h1>Product movements</h1></div>
-    <nav class="nav"><a href="/stock/">Main stock</a><a href="/">Sale control</a><a href="/history/">Cancellation history</a><form method="post" action="/logout/" class="logout-form">{% csrf_token %}<button type="submit" class="logout-button">Sign out</button></form></nav>
+    <nav class="nav"><a href="/stock/">Main stock</a><a href="/sales/reports/">Sales reports</a><a href="/">Sale control</a><a href="/history/">Cancellation history</a><form method="post" action="/logout/" class="logout-form">{% csrf_token %}<button type="submit" class="logout-button">Sign out</button></form></nav>
   </header>
   <main>
     <p class="intro">Trace when stock was added or sold, how much changed, and who or what recorded the movement.</p>
@@ -82,8 +82,8 @@
   const escapeHtml = value => String(value ?? '').replace(/[&<>"']/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#039;'}[char]));
   const now = new Date();
   const today = [now.getFullYear(), String(now.getMonth() + 1).padStart(2, '0'), String(now.getDate()).padStart(2, '0')].join('-');
-  fromDate.value = selectedProductId ? (initialParams.get('from') || '') : today;
-  toDate.value = selectedProductId ? (initialParams.get('to') || '') : today;
+  fromDate.value = selectedProductId ? (initialParams.get('from') || today) : today;
+  toDate.value = selectedProductId ? (initialParams.get('to') || today) : today;
   function renderMovements(movements) {
     movementTable.innerHTML = movements.length
       ? `<table><thead><tr><th>Product</th><th>Movement</th><th>Quantity</th><th>Stock balance</th><th>Branch</th><th>Done by</th><th>Reference</th><th>When</th></tr></thead><tbody>${movements.map(item => { const labels = {stocktake:'Movement adjustment'}; return `<tr><td class="product">${escapeHtml(item.product_name)}<small> ID ${escapeHtml(item.product_id)}</small></td><td class="${escapeHtml(item.movement_type)}">${escapeHtml(labels[item.movement_type] || item.movement_type)}</td><td>${escapeHtml(item.quantity)}</td><td><strong>${escapeHtml(item.balance)}</strong></td><td>${escapeHtml(item.branch)}</td><td>${escapeHtml(item.source)}</td><td>${escapeHtml(item.reference || '-')}</td><td>${escapeHtml(new Intl.DateTimeFormat(undefined, {dateStyle:'medium', timeStyle:'short'}).format(new Date(item.created_at)))}</td></tr>`; }).join('')}</tbody></table>`

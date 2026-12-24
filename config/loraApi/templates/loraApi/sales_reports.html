@@ -1,0 +1,269 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Lora | Sales reports</title>
+  <style>
+    :root { --ink:#182326; --muted:#6d7b7d; --line:#dbe3df; --paper:#f5f7f4; --white:#fff; --teal:#087f78; --teal-dark:#075d5a; --coral:#d95f4d; --amber:#9a6412; }
+    * { box-sizing:border-box; }
+    body { margin:0; color:var(--ink); background:var(--paper); font-family:Georgia, 'Times New Roman', serif; }
+    .shell { min-height:100vh; background:radial-gradient(circle at 90% 0, #dceee7 0, transparent 34%), linear-gradient(135deg, #f8faf7 0, #edf3ef 100%); }
+    header { display:flex; justify-content:space-between; align-items:center; gap:24px; max-width:1416px; margin:42px auto 0; padding:26px 28px 20px; border-bottom:1px solid rgba(201,221,213,.8); }
+    .page-title { flex-shrink:0; }
+    .eyebrow { margin:0 0 7px; color:var(--teal); font:700 10px/1.2 Arial,sans-serif; letter-spacing:1.5px; text-transform:uppercase; }
+    h1 { margin:0; font-size:28px; line-height:1; font-weight:500; white-space:nowrap; }
+    .nav { display:flex; align-items:center; gap:3px; flex-wrap:wrap; justify-content:flex-end; padding:5px; background:rgba(231,242,238,.86); border:1px solid #d6e6e0; border-radius:7px; }
+    .nav-link { padding:9px 10px; color:var(--teal-dark); border-radius:4px; font:700 10px Arial,sans-serif; text-decoration:none; text-transform:uppercase; white-space:nowrap; }
+    .nav-link[aria-current="page"] { color:#fff; background:var(--teal); }
+    .nav-link[aria-current="page"]:hover { color:#fff; background:var(--teal-dark); }
+    .nav-link:not([aria-current="page"]):hover { color:var(--coral); background:#fff; }
+    .logout-form { display:inline; margin:0; }
+    .logout-button { padding:9px 10px; color:#9c352b; background:transparent; border:0; border-left:1px solid #c9ddd5; cursor:pointer; font:700 10px Arial,sans-serif; text-transform:uppercase; white-space:nowrap; }
+    .logout-button:hover { color:#76271f; background:#fbe9e6; }
+    main { max-width:1416px; margin:auto; padding:22px 28px 54px; }
+    .intro { margin:0 0 18px; color:var(--muted); font:12px/1.5 Arial,sans-serif; max-width:980px; }
+    .panel { margin-bottom:20px; padding:22px 24px; background:var(--white); border:1px solid var(--line); box-shadow:0 12px 35px rgba(28,62,54,.06); }
+    h2 { margin:0 0 4px; font-size:20px; font-weight:500; }
+    .sub { margin:0 0 14px; color:var(--muted); font:12px/1.5 Arial,sans-serif; }
+    /* Controls: same look as the menu bar */
+    .bar { display:grid; gap:0; padding:5px; background:rgba(231,242,238,.86); border:1px solid #d6e6e0; border-radius:7px; }
+    .bar-row { display:grid; grid-template-columns:100px minmax(0,1fr); align-items:center; gap:10px; padding:5px 6px 5px 10px; }
+    .bar-row + .bar-row { border-top:1px solid #d6e6e0; }
+    .bar-label { color:var(--teal-dark); opacity:.7; font:700 10px Arial,sans-serif; letter-spacing:1.3px; text-transform:uppercase; }
+    .bar-items { display:flex; align-items:center; gap:3px; flex-wrap:wrap; }
+    .chip { display:inline-flex; align-items:center; gap:6px; height:32px; padding:0 10px; color:var(--teal-dark); background:transparent; border:0; border-radius:4px; cursor:pointer; font:700 10px Arial,sans-serif; text-transform:uppercase; white-space:nowrap; }
+    .chip:hover { color:var(--coral); background:#fff; }
+    .chip[aria-pressed="true"] { color:#fff; background:var(--teal); }
+    .chip[aria-pressed="true"]:hover { color:#fff; background:var(--teal-dark); }
+    .chip:disabled { opacity:.4; cursor:not-allowed; }
+    .chip:disabled:hover { color:var(--teal-dark); background:transparent; }
+    .chip .count { padding:2px 7px; color:var(--teal-dark); background:#fff; border-radius:999px; font:700 9px Arial,sans-serif; }
+    .chip[aria-pressed="true"] .count { color:var(--teal-dark); }
+    .chip.date-chip { height:26px; padding:0 8px; font-size:9px; }
+    .bar input[type=date], .bar select { height:30px; margin:0; padding:0 8px; color:var(--teal-dark); background:#fff; border:1px solid #d6e6e0; border-radius:4px; outline:none; font:700 12px Arial,sans-serif; }
+    .bar select { min-width:170px; }
+    .bar input:focus, .bar select:focus { border-color:var(--teal); }
+    .print-btn { display:inline-flex; align-items:center; height:32px; padding:0 14px; color:#fff; background:var(--coral); border:0; border-radius:4px; cursor:pointer; font:700 10px Arial,sans-serif; letter-spacing:.6px; text-transform:uppercase; white-space:nowrap; }
+    .print-btn:hover { background:#bd4e3e; }
+    .print-btn:disabled { opacity:.55; cursor:not-allowed; }
+    .note { min-height:16px; margin:10px 2px 0; color:var(--muted); font:12px Arial,sans-serif; }
+    .note.error { color:#a33229; font-weight:700; }
+    .note.ok { color:#17633f; font-weight:700; }
+    /* Summary strip */
+    .totals { display:flex; align-items:center; gap:3px; flex-wrap:wrap; margin:16px 0 0; padding:5px; background:rgba(231,242,238,.86); border:1px solid #d6e6e0; border-radius:7px; font:700 10px Arial,sans-serif; text-transform:uppercase; }
+    .totals .t { display:inline-flex; gap:6px; padding:9px 12px; background:#fff; border-radius:4px; color:var(--muted); }
+    .totals .t strong { color:var(--teal-dark); font:inherit; }
+    .totals .t.main { color:#fff; background:var(--teal); }
+    .totals .t.main strong { color:#fff; }
+    .totals .when { margin-left:auto; padding:0 8px; color:var(--muted); }
+    /* Report slips */
+    .slips { display:grid; grid-template-columns:repeat(auto-fill, minmax(330px, 1fr)); gap:18px; margin-top:18px; align-items:start; }
+    .slip { background:#fff; border:1px solid #e1e8e4; border-radius:6px; box-shadow:0 10px 28px rgba(28,62,54,.08); overflow:hidden; }
+    .slip-head { display:flex; justify-content:space-between; align-items:center; gap:8px; padding:8px 10px 8px 14px; background:rgba(231,242,238,.86); border-bottom:1px solid #d6e6e0; font:700 10px Arial,sans-serif; text-transform:uppercase; }
+    .slip-head .name { color:var(--teal-dark); }
+    .slip-head .meta { color:var(--muted); font-weight:700; }
+    .slip-head .chip { height:26px; }
+    .paper { padding:16px 20px 20px; color:#111; font:12px/1.45 Arial,sans-serif; }
+    .paper .l-title { margin-bottom:4px; font:700 16px Arial,sans-serif; letter-spacing:.3px; }
+    .paper .l-bold { font-weight:700; margin-top:2px; }
+    .paper .l-rule { height:0; margin:8px 0; border-top:1px dashed #9aa9a4; }
+    .paper .ind { padding-left:12px; }
+    .paper .l-bold.ind { color:var(--teal-dark); }
+    .empty { margin:18px 0 0; padding:26px; color:var(--muted); background:#fbfcfa; border:1px dashed #cbd7d2; border-radius:6px; font:12px Arial,sans-serif; text-align:center; }
+    /* Print history */
+    table { width:100%; border-collapse:collapse; font:12px Arial,sans-serif; }
+    th { padding:8px 10px; color:var(--muted); border-bottom:1px solid var(--line); font:700 10px Arial,sans-serif; letter-spacing:1px; text-align:left; text-transform:uppercase; }
+    td { padding:8px 10px; border-bottom:1px solid #edf2ef; vertical-align:top; }
+    .state { display:inline-block; padding:3px 8px; border-radius:999px; font:700 9px Arial,sans-serif; letter-spacing:.6px; text-transform:uppercase; }
+    .state.pending, .state.sent { color:#78570b; background:#fff1c7; }
+    .state.printed { color:#0b5b37; background:#d4f0e1; }
+    .state.failed { color:#a53b2e; background:#f9dfda; }
+    .state.cancelled { color:#6d7b7d; background:#e8eeea; }
+    td small { display:block; color:var(--muted); }
+    @media (max-width: 900px) {
+      header { flex-direction:column; align-items:flex-start; margin-top:12px; padding:18px 16px 14px; }
+      .nav { justify-content:flex-start; }
+      main { padding:16px; }
+      .bar-row { grid-template-columns:1fr; gap:6px; }
+      .slips { grid-template-columns:1fr; }
+    }
+  </style>
+</head>
+<body>
+<div class="shell">
+  <header>
+    <div class="page-title"><p class="eyebrow">Lora operations</p><h1>Sales reports</h1></div>
+    <nav class="nav" aria-label="Main navigation"><a class="nav-link" href="/stock/">Main stock</a><a class="nav-link" href="/stock/product-matrix/">Branch stock matrix</a><a class="nav-link" href="/stock/movement-adjustments/">Movement adjustments</a><a class="nav-link" href="/stock/movements/history/">Product movements</a><a class="nav-link" href="/stock/restore/">Branch restore</a><a class="nav-link" href="/products/deleted/">Deleted products</a><a class="nav-link" href="/products/case-links/">Parent / child</a>{% if user.is_superuser %}<a class="nav-link" href="/pos-users/">POS users</a>{% endif %}<a class="nav-link" href="/products/renamed/">Renamed products</a><a class="nav-link" href="/sales/reports/" aria-current="page">Sales reports</a><a class="nav-link" href="/">Sale control</a><a class="nav-link" href="/history/">Cancellation history</a><a class="nav-link" href="/stock/settings/">Settings</a>{% if user.is_superuser %}<a class="nav-link" href="/users/">User accounts</a>{% endif %}<form method="post" action="/logout/" class="logout-form">{% csrf_token %}<button type="submit" class="logout-button">Sign out</button></form></nav>
+  </header>
+  <main>
+    <p class="intro">Each branch's POS sends its end-of-day sales report to Lora as the day goes on, and every day is kept. Pick a day, the branches and a user to see the report, then choose which branch's printer prints it. Amounts are tax inclusive, as on the till.</p>
+    <section class="panel">
+      <h2>Run a report</h2>
+      <p class="sub">The report is the same as the end-of-day report the POS prints: totals per user and payment method, returns already taken off, and cancelled invoices.</p>
+      <div class="bar">
+        <div class="bar-row"><span class="bar-label">Day</span><div class="bar-items"><input id="report-date" type="date" aria-label="Report date"><button id="day-yesterday" class="chip" type="button">Yesterday</button><button id="day-today" class="chip" type="button">Today</button><span id="recent-dates" class="bar-items"></span></div></div>
+        <div class="bar-row"><span class="bar-label">Branches</span><div id="branch-chips" class="bar-items"></div></div>
+        <div class="bar-row"><span class="bar-label">User</span><div class="bar-items"><select id="report-user" aria-label="User"><option value="">All users</option></select></div></div>
+        <div class="bar-row"><span class="bar-label">Print at</span><div class="bar-items"><select id="print-branch" aria-label="Printer branch"></select><button id="print-reports" class="print-btn" type="button">Print shown reports</button></div></div>
+      </div>
+      <p id="report-note" class="note" role="status"></p>
+      <div id="report-totals" class="totals" hidden></div>
+      <div id="report-slips" class="slips"></div>
+    </section>
+    <section class="panel">
+      <h2>Prints</h2>
+      <p class="sub">Reports sent to a branch printer. The branch's POS prints them on its next sync (about every 30 seconds while it is on).</p>
+      <div id="print-jobs"></div>
+    </section>
+  </main>
+</div>
+<form hidden>{% csrf_token %}</form>
+<script>
+  const csrfToken = document.querySelector('[name=csrfmiddlewaretoken]').value;
+  const todayValue = '{{ today }}';
+  const $ = selector => document.querySelector(selector);
+  const dateInput = $('#report-date');
+  const userSelect = $('#report-user');
+  const printSelect = $('#print-branch');
+  const note = $('#report-note');
+  let selectedBranches = new Set(JSON.parse(localStorage.getItem('lora.salesReports.branches') || '[]'));
+  let state = null;
+  let loadId = 0;
+
+  function escapeHtml(value) {
+    return String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
+  }
+  function setNote(message, kind) { note.textContent = message; note.className = `note ${kind || ''}`; }
+  function stamp(value) { return value ? new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(value)) : ''; }
+  function shiftDate(value, days) {
+    const date = new Date(`${value}T12:00:00`);
+    date.setDate(date.getDate() + days);
+    return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+  }
+  function shortDate(value) { return new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short' }).format(new Date(`${value}T12:00:00`)); }
+
+  function renderSlip(report) {
+    const lines = report.lines.map(line => {
+      const indent = line.indent ? ' ind' : '';
+      if (line.style === 'rule') return '<div class="l-rule"></div>';
+      if (line.style === 'title') return `<div class="l-title">${escapeHtml(line.text)}</div>`;
+      if (line.style === 'bold') return `<div class="l-bold${indent}">${escapeHtml(line.text)}</div>`;
+      return `<div class="l-body${indent}">${escapeHtml(line.text)}</div>`;
+    }).join('');
+    return `<article class="slip"><div class="slip-head"><span class="name">${escapeHtml(report.branch)}</span><span class="meta">USD ${escapeHtml(report.total_usd)} · updated ${escapeHtml(stamp(report.updated_at))}</span><button class="chip" type="button" data-print-one="${escapeHtml(report.branch)}">Print</button></div><div class="paper">${lines}</div></article>`;
+  }
+
+  function render() {
+    if (!state) return;
+    // Branch chips: every branch, with its total for the day.
+    const names = state.branches.map(branch => branch.name);
+    selectedBranches = new Set([...selectedBranches].filter(name => names.includes(name)));
+    $('#branch-chips').innerHTML = `<button class="chip" type="button" data-branch="" aria-pressed="${selectedBranches.size === 0}">All branches</button>` + state.branches.map(branch => `<button class="chip" type="button" data-branch="${escapeHtml(branch.name)}" aria-pressed="${selectedBranches.has(branch.name)}" ${branch.has_data ? '' : 'title="No sales report saved for this day"'}>${escapeHtml(branch.name)}<span class="count">${branch.has_data ? `$${escapeHtml(branch.total_usd)}` : '—'}</span></button>`).join('');
+
+    const currentUser = userSelect.value;
+    userSelect.innerHTML = '<option value="">All users</option>' + state.users.map(user => `<option value="${escapeHtml(user)}">${escapeHtml(user)}</option>`).join('');
+    if (currentUser && !state.users.includes(currentUser)) userSelect.innerHTML += `<option value="${escapeHtml(currentUser)}">${escapeHtml(currentUser)}</option>`;
+    userSelect.value = currentUser;
+
+    const currentPrinter = printSelect.value || localStorage.getItem('lora.salesReports.printer') || '';
+    const printers = state.branches.filter(branch => branch.can_print);
+    printSelect.innerHTML = printers.length
+      ? printers.map(branch => `<option value="${escapeHtml(branch.name)}">${escapeHtml(branch.name)} printer</option>`).join('')
+      : '<option value="">No branch has a key yet</option>';
+    if (printers.some(branch => branch.name === currentPrinter)) printSelect.value = currentPrinter;
+
+    $('#recent-dates').innerHTML = state.recent_dates.filter(value => value !== state.date).slice(0, 7).map(value => `<button class="chip date-chip" type="button" data-date="${value}">${escapeHtml(shortDate(value))}</button>`).join('');
+
+    const reports = state.reports;
+    const totals = $('#report-totals');
+    if (reports.length) {
+      const usd = reports.reduce((sum, report) => sum + Number(String(report.total_usd).replace(/,/g, '')), 0);
+      const receipts = reports.reduce((sum, report) => sum + report.receipts, 0);
+      const users = reports.reduce((sum, report) => sum + report.users, 0);
+      const latest = reports.map(report => report.updated_at).sort().pop();
+      totals.innerHTML = `<span class="t main">Total <strong>USD ${usd.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong></span><span class="t">Receipts <strong>${receipts.toLocaleString()}</strong></span><span class="t">${state.user ? 'User' : 'Users'} <strong>${state.user ? escapeHtml(state.user) : users}</strong></span><span class="t">Branches <strong>${reports.length}</strong></span><span class="when">Last update ${escapeHtml(stamp(latest))}</span>`;
+      totals.hidden = false;
+      $('#report-slips').innerHTML = reports.map(renderSlip).join('');
+    } else {
+      totals.hidden = true;
+      $('#report-slips').innerHTML = `<p class="empty">No sales report saved for ${escapeHtml(state.date)}${state.user ? ` for ${escapeHtml(state.user)}` : ''}${selectedBranches.size ? ' at the chosen branches' : ''}. A branch's POS sends its report once it has its branch key and the day has sales.</p>`;
+    }
+    $('#print-reports').disabled = !reports.length || !printers.length;
+
+    $('#print-jobs').innerHTML = state.jobs.length
+      ? `<table><thead><tr><th>Report</th><th>Printer</th><th>Status</th><th>Asked by</th><th></th></tr></thead><tbody>${state.jobs.map(job => `<tr><td>${escapeHtml(job.report_branch)} · ${escapeHtml(job.report_date)}${job.cashier ? ` · ${escapeHtml(job.cashier)}` : ''}<small>${escapeHtml(job.cashier ? 'User sales report' : 'End-of-day sales report')}</small></td><td>${escapeHtml(job.print_branch)}</td><td><span class="state ${escapeHtml(job.status)}">${escapeHtml(job.status === 'sent' ? 'printing' : job.status)}</span>${job.error ? `<small>${escapeHtml(job.error)}</small>` : ''}</td><td>${escapeHtml(job.requested_by)}<small>${escapeHtml(stamp(job.requested_at))}</small></td><td>${job.status === 'pending' ? `<button class="chip" type="button" data-cancel="${escapeHtml(job.id)}">Cancel</button>` : ''}</td></tr>`).join('')}</tbody></table>`
+      : '<p class="empty">No reports printed from Lora yet.</p>';
+  }
+
+  async function load() {
+    const id = ++loadId;
+    const params = new URLSearchParams({ date: dateInput.value || todayValue, _: Date.now() });
+    if (selectedBranches.size) params.set('branches', [...selectedBranches].join(','));
+    if (userSelect.value) params.set('user', userSelect.value);
+    try {
+      const response = await fetch(`/api/sales/reports/?${params}`, { cache: 'no-store' });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.message || 'Reports unavailable.');
+      if (id !== loadId) return;
+      state = data;
+      render();
+    } catch (error) {
+      if (id === loadId) setNote(error.message, 'error');
+    }
+  }
+
+  async function sendPrint(branches) {
+    if (!printSelect.value) { setNote('Choose the branch whose printer should print the report.', 'error'); return; }
+    localStorage.setItem('lora.salesReports.printer', printSelect.value);
+    $('#print-reports').disabled = true;
+    try {
+      const response = await fetch('/api/sales/reports/', {
+        method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRFToken': csrfToken },
+        body: JSON.stringify({ action: 'print', date: dateInput.value || todayValue, branches: branches, user: userSelect.value, print_branch: printSelect.value }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.message || 'The report could not be sent to the printer.');
+      setNote(data.message, 'ok');
+      await load();
+    } catch (error) {
+      setNote(error.message, 'error');
+      $('#print-reports').disabled = false;
+    }
+  }
+
+  dateInput.value = todayValue;
+  dateInput.addEventListener('change', () => { setNote(''); load(); });
+  $('#day-today').addEventListener('click', () => { dateInput.value = todayValue; setNote(''); load(); });
+  $('#day-yesterday').addEventListener('click', () => { dateInput.value = shiftDate(todayValue, -1); setNote(''); load(); });
+  userSelect.addEventListener('change', () => { setNote(''); load(); });
+  printSelect.addEventListener('change', () => localStorage.setItem('lora.salesReports.printer', printSelect.value));
+  $('#print-reports').addEventListener('click', () => sendPrint(state ? state.reports.map(report => report.branch) : []));
+  document.addEventListener('click', async event => {
+    const branchChip = event.target.closest('[data-branch]');
+    if (branchChip) {
+      const name = branchChip.dataset.branch;
+      if (!name) selectedBranches.clear();
+      else if (selectedBranches.has(name)) selectedBranches.delete(name);
+      else selectedBranches.add(name);
+      localStorage.setItem('lora.salesReports.branches', JSON.stringify([...selectedBranches]));
+      setNote('');
+      load();
+      return;
+    }
+    const dateChip = event.target.closest('[data-date]');
+    if (dateChip) { dateInput.value = dateChip.dataset.date; setNote(''); load(); return; }
+    const printOne = event.target.closest('[data-print-one]');
+    if (printOne) { sendPrint([printOne.dataset.printOne]); return; }
+    const cancel = event.target.closest('[data-cancel]');
+    if (cancel) {
+      await fetch('/api/sales/reports/', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRFToken': csrfToken }, body: JSON.stringify({ action: 'cancel', id: cancel.dataset.cancel }) });
+      load();
+    }
+  });
+  load();
+  setInterval(load, 30000);
+</script>
+{% include 'loraApi/_bandwidth_meter.html' %}
+</body>
+</html>

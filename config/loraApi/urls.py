@@ -1,5 +1,6 @@
 from django.urls import path
 from .views import (
+    publish_sales_day, sales_reports_api, branch_sales_report_prints, complete_branch_sales_report_print,
     branch_settings_api, branch_shared_products_api, branch_key_api, branch_case_links, case_links_api, report_branch_case_settings,
     pos_users_api, branch_pos_user_commands, complete_branch_pos_user_command, report_branch_pos_users,
     branch_status, branch_sync, cancel_sale, health_check, main_sync,
@@ -21,6 +22,10 @@ urlpatterns = [
     path('confirm-deletion/', confirm_deletion, name='confirm_deletion'),
     path('cancellation-history/', cancellation_history_api, name='cancellation_history_api'),
     path('sales-report/', request_sales_report, name='request_sales_report'),
+    path('sales/day/', publish_sales_day, name='publish_sales_day'),
+    path('sales/reports/', sales_reports_api, name='sales_reports_api'),
+    path('sales/reports/print/branch/', branch_sales_report_prints, name='branch_sales_report_prints'),
+    path('sales/reports/print/branch/complete/', complete_branch_sales_report_print, name='complete_branch_sales_report_print'),
     path('sales-report/schedules/', sales_report_schedules, name='sales_report_schedules'),
     path('sales-report/complete/', complete_sales_report, name='complete_sales_report'),
     path('invoice-reprint/', request_invoice_reprint, name='request_invoice_reprint'),

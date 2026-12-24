@@ -606,217 +606,13 @@ public static class ReceiptPrinter
                 return false;
             }
 
-            var cashierColumn = table.Columns.IndexOf("Cashier");
-            var paymentMethodColumn = table.Columns.IndexOf("PaymentMethod");
-            var currencyColumn = table.Columns.IndexOf("Currency");
-            var rateColumn = table.Columns.IndexOf("Rate");
-            var totalColumn = table.Columns.IndexOf("Total");
-            var taxTotalColumn = table.Columns.IndexOf("TaxTotal");
-            var invoiceColumn = table.Columns.IndexOf("InvoiceNumber");
-            var isReturnColumn = table.Columns.IndexOf("IsReturn");
-            bool IsReturnRow(DataRow row) => isReturnColumn >= 0
-                && !row.IsNull(isReturnColumn)
-                && Convert.ToInt32(row[isReturnColumn], CultureInfo.InvariantCulture) == 1;
-            var cashierPaymentMethods = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
-            var reportPaymentMethods = new HashSet<string>(StringComparer.Ordinal);
-            foreach (DataRow tableRow in table.Rows)
-            {
-                var rowCashier = cashierColumn >= 0 ? tableRow[cashierColumn]?.ToString() ?? "Unknown" : "Unknown";
-                var paymentMethod = paymentMethodColumn >= 0 ? tableRow[paymentMethodColumn]?.ToString() ?? "Unknown" : "Unknown";
-                var currency = currencyColumn >= 0 ? tableRow[currencyColumn]?.ToString() ?? "UNKNOWN" : "UNKNOWN";
-                var paymentKey = $"{paymentMethod} ({currency})";
-                reportPaymentMethods.Add(paymentKey);
-                if (!cashierPaymentMethods.TryGetValue(rowCashier, out var cashierMethods))
-                {
-                    cashierMethods = new HashSet<string>(StringComparer.Ordinal);
-                    cashierPaymentMethods[rowCashier] = cashierMethods;
-                }
-
-                cashierMethods.Add(paymentKey);
-            }
-
-            var cashierPaymentLineCount = cashierPaymentMethods.Values.Sum(methods => methods.Count);
-            var pageHeight = Math.Clamp(
-                400 + cashierPaymentMethods.Count * 92 +cashierPaymentLineCount * 16 + reportPaymentMethods.Count * 32,
-                700,
-                3200);
-            document.DefaultPageSettings.PaperSize = new PaperSize("Sales Report", 315, pageHeight);
+            var lines = BuildMovementReportLines(title, table, branch, reportDate);
+            document.DefaultPageSettings.PaperSize = new PaperSize(
+                "Sales Report", 315, Math.Clamp(MeasureReportLines(lines) + 60, 700, 3200));
             document.DefaultPageSettings.Margins = new Margins(10, 10, 10, 10);
             document.PrintPage += (_, eventArgs) =>
             {
-                using var titleFont = new Font("Arial", 13F, FontStyle.Bold);
-                using var bodyFont = new Font("Arial", 9F, FontStyle.Regular);
-                using var boldFont = new Font("Arial", 9F, FontStyle.Bold);
-                var bounds = eventArgs.MarginBounds;
-                var y = bounds.Top + 40;
-
-                eventArgs.Graphics!.DrawString(title, titleFont, Brushes.Black, bounds.Left, y);
-                y += 24;
-                eventArgs.Graphics.DrawString($"Branch: {branch}", bodyFont, Brushes.Black, bounds.Left, y);
-                y += 20;
-                eventArgs.Graphics.DrawString($"Date: {reportDate:yyyy-MM-dd}", bodyFont, Brushes.Black, bounds.Left, y);
-                y += 20;
-                eventArgs.Graphics.DrawLine(Pens.Black, bounds.Left, y, bounds.Right, y);
-                y += 10;
-
-                var receiptCountsByCashier = new Dictionary<string, long>(StringComparer.Ordinal);
-                var invoicesByCashier = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
-                var totalsByPaymentMethod = new Dictionary<string, decimal>(StringComparer.Ordinal);
-                var taxesByPaymentMethod = new Dictionary<string, decimal>(StringComparer.Ordinal);
-                var totalsByCashier = new Dictionary<string, Dictionary<string, decimal>>(StringComparer.Ordinal);
-                var totalsByCashierCurrency = new Dictionary<string, Dictionary<string, decimal>>(StringComparer.Ordinal);
-                var totalsByCashierUsd = new Dictionary<string, decimal>(StringComparer.Ordinal);
-                var salesByCurrency = new Dictionary<string, decimal>(StringComparer.Ordinal);
-                var taxesByCurrency = new Dictionary<string, decimal>(StringComparer.Ordinal);
-                var allInvoices = new HashSet<string>(StringComparer.Ordinal);
-                var returnsByCashier = new Dictionary<string, decimal>(StringComparer.Ordinal);
-                var totalReceiptCount = 0L;
-                decimal totalUsdTax = 0m;
-                if (invoiceColumn >= 0)
-                {
-                    foreach (DataRow tableRow in table.Rows)
-                    {
-                        var rowCashier = cashierColumn >= 0 ? tableRow[cashierColumn]?.ToString() ?? "Unknown" : "Unknown";
-                        var invoiceNumber = tableRow[invoiceColumn]?.ToString() ?? string.Empty;
-                        if (string.IsNullOrWhiteSpace(invoiceNumber) || IsReturnRow(tableRow))
-                        {
-                            continue;
-                        }
-
-                        if (!invoicesByCashier.TryGetValue(rowCashier, out var cashierInvoices))
-                        {
-                            cashierInvoices = new HashSet<string>(StringComparer.Ordinal);
-                            invoicesByCashier[rowCashier] = cashierInvoices;
-                        }
-
-                        cashierInvoices.Add(invoiceNumber);
-                        allInvoices.Add(invoiceNumber);
-                    }
-
-                    totalReceiptCount = allInvoices.Count;
-                    foreach (var cashierInvoices in invoicesByCashier)
-                    {
-                        receiptCountsByCashier[cashierInvoices.Key] = cashierInvoices.Value.Count;
-                    }
-                }
-                foreach (DataRow tableRow in table.Rows)
-                {
-                    var rowCashier = cashierColumn >= 0 ? tableRow[cashierColumn]?.ToString() ?? "Unknown" : "Unknown";
-                    var paymentMethod = paymentMethodColumn >= 0 ? tableRow[paymentMethodColumn]?.ToString() ?? "Unknown" : "Unknown";
-                    var currency = currencyColumn >= 0 ? tableRow[currencyColumn]?.ToString() ?? "UNKNOWN" : "UNKNOWN";
-                    var currencyCode = string.IsNullOrWhiteSpace(currency) ? "UNKNOWN" : currency.Trim().ToUpperInvariant();
-                    var paymentKey = $"{paymentMethod} ({currencyCode})";
-                    var rate = rateColumn >= 0 && decimal.TryParse(tableRow[rateColumn]?.ToString(), out var parsedRate) && parsedRate > 0m
-                        ? parsedRate
-                        : 1m;
-                    if (totalColumn >= 0 && decimal.TryParse(tableRow[totalColumn]?.ToString(), out var rowTotal))
-                    {
-                        if (IsReturnRow(tableRow))
-                        {
-                            returnsByCashier[rowCashier] = returnsByCashier.GetValueOrDefault(rowCashier) + rowTotal;
-                        }
-
-                        salesByCurrency[currencyCode] = salesByCurrency.GetValueOrDefault(currencyCode) + rowTotal;
-                        totalsByPaymentMethod[paymentKey] = totalsByPaymentMethod.GetValueOrDefault(paymentKey) + rowTotal;
-                        if (!totalsByCashier.TryGetValue(rowCashier, out var cashierTotals))
-                        {
-                            cashierTotals = new Dictionary<string, decimal>(StringComparer.Ordinal);
-                            totalsByCashier[rowCashier] = cashierTotals;
-                        }
-
-                        cashierTotals[paymentKey] = cashierTotals.GetValueOrDefault(paymentKey) + rowTotal;
-                        if (!totalsByCashierCurrency.TryGetValue(rowCashier, out var cashierCurrencyTotals))
-                        {
-                            cashierCurrencyTotals = new Dictionary<string, decimal>(StringComparer.Ordinal);
-                            totalsByCashierCurrency[rowCashier] = cashierCurrencyTotals;
-                        }
-
-                        cashierCurrencyTotals[currencyCode] = cashierCurrencyTotals.GetValueOrDefault(currencyCode) + rowTotal;
-                        totalsByCashierUsd[rowCashier] = totalsByCashierUsd.GetValueOrDefault(rowCashier)
-                            + ConvertToUsd(rowTotal, currencyCode, rate);
-                    }
-
-                    if (taxTotalColumn >= 0 && decimal.TryParse(tableRow[taxTotalColumn]?.ToString(), out var rowTax))
-                    {
-                        totalUsdTax += ConvertToUsd(rowTax, currencyCode, rate);
-                        taxesByCurrency[currencyCode] = taxesByCurrency.GetValueOrDefault(currencyCode) + rowTax;
-                        taxesByPaymentMethod[paymentKey] = taxesByPaymentMethod.GetValueOrDefault(paymentKey) + rowTax;
-                    }
-                }
-
-                eventArgs.Graphics.DrawLine(Pens.Black, bounds.Left, y, bounds.Right, y);
-                y += 10;
-                eventArgs.Graphics.DrawString("CASHIER PAYMENT TOTALS", boldFont, Brushes.Black, bounds.Left, y);
-                y += 20;
-                // Users with only returns that day have no receipts but must still be listed.
-                var reportCashiers = receiptCountsByCashier.Keys
-                    .Union(totalsByCashier.Keys, StringComparer.Ordinal)
-                    .OrderBy(cashier => cashier, StringComparer.Ordinal)
-                    .ToList();
-                foreach (var cashier in reportCashiers)
-                {
-                    eventArgs.Graphics.DrawString(cashier, boldFont, Brushes.Black, bounds.Left, y);
-                    y += 18;
-                    eventArgs.Graphics.DrawString($"Receipts: {receiptCountsByCashier.GetValueOrDefault(cashier)}", bodyFont, Brushes.Black, bounds.Left + 10, y);
-                    y += 16;
-                    if (totalsByCashier.TryGetValue(cashier, out var cashierPayments))
-                    {
-                        foreach (var cashierPayment in cashierPayments.OrderBy(entry => entry.Key))
-                        {
-                            eventArgs.Graphics.DrawString($"{cashierPayment.Key}: {cashierPayment.Value:0.00}", bodyFont, Brushes.Black, bounds.Left + 10, y);
-                            y += 16;
-                        }
-
-                        if (returnsByCashier.TryGetValue(cashier, out var cashierReturns) && cashierReturns != 0m)
-                        {
-                            eventArgs.Graphics.DrawString($"Returns (included above): {cashierReturns:0.00}", bodyFont, Brushes.Black, bounds.Left + 10, y);
-                            y += 16;
-                        }
-
-                        eventArgs.Graphics.DrawString($"User total: {cashierPayments.Values.Sum():0.00}", boldFont, Brushes.Black, bounds.Left + 10, y);
-                        y += 18;
-                    }
-                }
-
-                eventArgs.Graphics.DrawLine(Pens.Black, bounds.Left, y, bounds.Right, y);
-                y += 10;
-                eventArgs.Graphics.DrawString("REPORT SUMMARY", boldFont, Brushes.Black, bounds.Left, y);
-                y += 20;
-                eventArgs.Graphics.DrawString("ALL USERS TOTALS BY PAYMENT METHOD", boldFont, Brushes.Black, bounds.Left, y);
-                y += 20;
-                foreach (var paymentTotal in totalsByPaymentMethod.OrderBy(entry => entry.Key))
-                {
-                    eventArgs.Graphics.DrawString($"{paymentTotal.Key}: {paymentTotal.Value:0.00}", bodyFont, Brushes.Black, bounds.Left, y);
-                    y += 16;
-                    if (taxesByPaymentMethod.TryGetValue(paymentTotal.Key, out var paymentTax))
-                    {
-                        eventArgs.Graphics.DrawString($"Tax: {paymentTax:0.00}", bodyFont, Brushes.Black, bounds.Left + 10, y);
-                        y += 16;
-                    }
-                }
-                eventArgs.Graphics.DrawString($"All users total: {totalsByPaymentMethod.Values.Sum():0.00}", boldFont, Brushes.Black, bounds.Left, y);
-                y += 18;
-                eventArgs.Graphics.DrawString($"Total tax: {taxesByPaymentMethod.Values.Sum():0.00}", boldFont, Brushes.Black, bounds.Left, y);
-                y += 18;
-                if (returnsByCashier.Values.Sum() != 0m)
-                {
-                    eventArgs.Graphics.DrawString($"Total returns (included above): {returnsByCashier.Values.Sum():0.00}", boldFont, Brushes.Black, bounds.Left, y);
-                    y += 18;
-                }
-                eventArgs.Graphics.DrawString($"Total receipts: {totalReceiptCount}", boldFont, Brushes.Black, bounds.Left, y);
-                y += 22;
-                eventArgs.Graphics.DrawLine(Pens.Black, bounds.Left, y, bounds.Right, y);
-                y += 10;
-                foreach (var cashier in reportCashiers)
-                {
-                    var userTotal = totalsByCashier.TryGetValue(cashier, out var summaryPayments)
-                        ? summaryPayments.Values.Sum()
-                        : 0m;
-                    eventArgs.Graphics.DrawString($"{cashier}: {receiptCountsByCashier.GetValueOrDefault(cashier)} receipt(s) | Total: {userTotal:0.00}", bodyFont, Brushes.Black, bounds.Left, y);
-                    y += 18;
-                }
-                y += 6;
-                eventArgs.Graphics.DrawLine(Pens.Black, bounds.Left, y, bounds.Right, y);
+                DrawReportLines(eventArgs.Graphics!, eventArgs.MarginBounds, lines);
                 eventArgs.HasMorePages = false;
             };
 
@@ -830,11 +626,385 @@ public static class ReceiptPrinter
         }
     }
 
-    private static decimal ConvertToUsd(decimal amount, string currency, decimal rate)
+    public enum ReportLineStyle { Title, Bold, Body, Rule }
+
+    public sealed record ReportLine(string Text, ReportLineStyle Style, int Indent = 0);
+
+    private sealed class MethodTotal
     {
-        return string.Equals(currency, "USD", StringComparison.OrdinalIgnoreCase)
-            ? amount
-            : rate > 0m ? amount / rate : amount;
+        public string Currency = "USD";
+        public decimal Paid;
+        public decimal Usd;
+        public decimal TaxPaid;
+        public decimal TaxUsd;
+    }
+
+    /// <summary>
+    /// Text of the end-of-day report. Quantum keeps every Movement price in USD and the exchange
+    /// rate beside it, so what the customer paid is Total * Rate (as in Quantum's own invoice list).
+    /// Payment methods show the paid amount; user and report totals are in USD.
+    /// </summary>
+    public static List<ReportLine> BuildMovementReportLines(
+        string title, DataTable table, string branch, DateTime reportDate)
+    {
+        var methods = new SortedDictionary<string, MethodTotal>(StringComparer.Ordinal);
+        var cashiers = new SortedDictionary<string, SortedDictionary<string, MethodTotal>>(StringComparer.Ordinal);
+        var returnsUsd = new Dictionary<string, decimal>(StringComparer.Ordinal);
+        // Lines sold and lines cancelled per invoice: equal means the whole invoice was cancelled.
+        var invoiceLines = new Dictionary<string, (int Sold, int Cancelled)>(StringComparer.Ordinal);
+        var invoiceCashiers = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
+        var cancelled = new SortedDictionary<string, (string Cashier, decimal Paid, string Currency)>(StringComparer.Ordinal);
+
+        foreach (DataRow row in table.Rows)
+        {
+            var invoice = row["InvoiceNumber"]?.ToString() ?? string.Empty;
+            var cashier = row["Cashier"]?.ToString() ?? "Unknown";
+            var method = row["PaymentMethod"]?.ToString() ?? "Unknown";
+            var currency = DisplayCurrency(row["Currency"]?.ToString());
+            var rate = Convert.ToDecimal(row["Rate"], CultureInfo.InvariantCulture);
+            var isReturn = Convert.ToInt32(row["IsReturn"], CultureInfo.InvariantCulture) == 1;
+            var lineCount = Convert.ToInt32(row["LineCount"], CultureInfo.InvariantCulture);
+            var usd = Convert.ToDecimal(row["Total"], CultureInfo.InvariantCulture);
+            var tax = Convert.ToDecimal(row["TaxTotal"], CultureInfo.InvariantCulture);
+
+            if (!cashiers.TryGetValue(cashier, out var cashierMethods))
+            {
+                cashiers[cashier] = cashierMethods = new SortedDictionary<string, MethodTotal>(StringComparer.Ordinal);
+            }
+
+            foreach (var group in new[] { methods, cashierMethods })
+            {
+                if (!group.TryGetValue(method, out var total))
+                {
+                    group[method] = total = new MethodTotal { Currency = currency };
+                }
+
+                total.Usd += usd;
+                total.Paid += usd * rate;
+                total.TaxUsd += tax;
+                total.TaxPaid += tax * rate;
+            }
+
+            if (isReturn)
+            {
+                returnsUsd[cashier] = returnsUsd.GetValueOrDefault(cashier) + usd;
+                cancelled[invoice] = (cashier, cancelled.GetValueOrDefault(invoice).Paid - usd * rate, currency);
+            }
+
+            if (string.IsNullOrWhiteSpace(invoice))
+            {
+                continue;
+            }
+
+            var counts = invoiceLines.GetValueOrDefault(invoice);
+            invoiceLines[invoice] = isReturn
+                ? (counts.Sold, counts.Cancelled + lineCount)
+                : (counts.Sold + lineCount, counts.Cancelled);
+            if (!invoiceCashiers.TryGetValue(invoice, out var names))
+            {
+                invoiceCashiers[invoice] = names = new HashSet<string>(StringComparer.Ordinal);
+            }
+
+            names.Add(cashier);
+        }
+
+        bool IsFullyCancelled(string invoice) =>
+            invoiceLines.TryGetValue(invoice, out var counts) && counts.Cancelled >= counts.Sold;
+        var receipts = invoiceLines.Keys.Where(invoice => !IsFullyCancelled(invoice)).ToList();
+        int ReceiptsOf(string cashier) => receipts.Count(invoice => invoiceCashiers[invoice].Contains(cashier));
+
+        var lines = new List<ReportLine>
+        {
+            new(title, ReportLineStyle.Title),
+            new($"Branch: {branch}", ReportLineStyle.Body),
+            new($"Date: {reportDate:yyyy-MM-dd}", ReportLineStyle.Body),
+            new(string.Empty, ReportLineStyle.Rule),
+            new("CASHIER PAYMENT TOTALS", ReportLineStyle.Bold),
+        };
+        foreach (var (cashier, cashierMethods) in cashiers)
+        {
+            lines.Add(new(cashier, ReportLineStyle.Bold));
+            lines.Add(new($"Receipts: {ReceiptsOf(cashier)}", ReportLineStyle.Body, 10));
+            foreach (var (method, total) in cashierMethods)
+            {
+                lines.Add(new($"{method}: {FormatPaid(total.Paid, total.Usd, total.Currency)}", ReportLineStyle.Body, 10));
+            }
+
+            if (returnsUsd.GetValueOrDefault(cashier) != 0m)
+            {
+                lines.Add(new($"Returns (already taken off): USD {Money(returnsUsd[cashier])}", ReportLineStyle.Body, 10));
+            }
+
+            lines.Add(new($"User total: USD {Money(cashierMethods.Values.Sum(total => total.Usd))}", ReportLineStyle.Bold, 10));
+        }
+
+        lines.Add(new(string.Empty, ReportLineStyle.Rule));
+        lines.Add(new("ALL USERS BY PAYMENT METHOD", ReportLineStyle.Bold));
+        foreach (var (method, total) in methods)
+        {
+            lines.Add(new($"{method}: {FormatPaid(total.Paid, total.Usd, total.Currency)}", ReportLineStyle.Body));
+            lines.Add(new($"Tax: {FormatPaid(total.TaxPaid, total.TaxUsd, total.Currency)}", ReportLineStyle.Body, 10));
+        }
+
+        lines.Add(new($"All users total: USD {Money(methods.Values.Sum(total => total.Usd))}", ReportLineStyle.Bold));
+        lines.Add(new($"Total tax: USD {Money(methods.Values.Sum(total => total.TaxUsd))}", ReportLineStyle.Bold));
+        if (returnsUsd.Values.Sum() != 0m)
+        {
+            lines.Add(new($"Returns (already taken off): USD {Money(returnsUsd.Values.Sum())}", ReportLineStyle.Bold));
+        }
+
+        lines.Add(new($"Total receipts: {receipts.Count}", ReportLineStyle.Bold));
+        if (cancelled.Count > 0)
+        {
+            lines.Add(new(string.Empty, ReportLineStyle.Rule));
+            lines.Add(new($"CANCELLED INVOICES: {cancelled.Count}", ReportLineStyle.Bold));
+            foreach (var (invoice, item) in cancelled)
+            {
+                var part = IsFullyCancelled(invoice) ? string.Empty : " (part)";
+                lines.Add(new($"{invoice}{part}  {item.Cashier}  {Money(item.Paid)} {item.Currency}", ReportLineStyle.Body));
+            }
+        }
+
+        lines.Add(new(string.Empty, ReportLineStyle.Rule));
+        return lines;
+    }
+
+    public sealed record CashierPayment(string method, string currency, decimal paid, decimal amount);
+
+    public sealed record CashierSales(
+        string cashier, int receipts, decimal amount, decimal returns_amount, List<CashierPayment> payments);
+
+    /// <summary>
+    /// The printed report's figures per cashier, for the website. amount is in USD with returns
+    /// already taken off; paid is in the payment method's own currency.
+    /// </summary>
+    public static List<CashierSales> SummariseCashiers(DataTable table)
+    {
+        var rows = table.Rows.Cast<DataRow>().Select(row => new
+        {
+            Invoice = row["InvoiceNumber"]?.ToString() ?? string.Empty,
+            Cashier = (row["Cashier"]?.ToString() ?? "Unknown").Trim(),
+            Method = row["PaymentMethod"]?.ToString() ?? "Unknown",
+            Currency = DisplayCurrency(row["Currency"]?.ToString()),
+            Rate = Convert.ToDecimal(row["Rate"], CultureInfo.InvariantCulture),
+            IsReturn = Convert.ToInt32(row["IsReturn"], CultureInfo.InvariantCulture) == 1,
+            LineCount = Convert.ToInt32(row["LineCount"], CultureInfo.InvariantCulture),
+            Usd = Convert.ToDecimal(row["Total"], CultureInfo.InvariantCulture),
+        }).ToList();
+
+        // As on the printed report, an invoice whose every line was cancelled is not a receipt.
+        var receipts = rows
+            .Where(row => !string.IsNullOrWhiteSpace(row.Invoice))
+            .GroupBy(row => row.Invoice, StringComparer.Ordinal)
+            .Where(invoice => invoice.Sum(row => row.IsReturn ? -row.LineCount : row.LineCount) > 0)
+            .Select(invoice => invoice.Key)
+            .ToHashSet(StringComparer.Ordinal);
+
+        return rows
+            .GroupBy(row => row.Cashier, StringComparer.OrdinalIgnoreCase)
+            .OrderBy(cashier => cashier.Key, StringComparer.OrdinalIgnoreCase)
+            .Select(cashier => new CashierSales(
+                cashier.Key,
+                cashier.Select(row => row.Invoice).Where(receipts.Contains).Distinct(StringComparer.Ordinal).Count(),
+                decimal.Round(cashier.Sum(row => row.Usd), 6),
+                decimal.Round(-cashier.Where(row => row.IsReturn).Sum(row => row.Usd), 6),
+                cashier
+                    .GroupBy(row => (row.Method, row.Currency))
+                    .OrderBy(method => method.Key.Method, StringComparer.Ordinal)
+                    .ThenBy(method => method.Key.Currency, StringComparer.Ordinal)
+                    .Select(method => new CashierPayment(
+                        method.Key.Method,
+                        method.Key.Currency,
+                        decimal.Round(method.Sum(row => row.Usd * row.Rate), 6),
+                        decimal.Round(method.Sum(row => row.Usd), 6)))
+                    .ToList()))
+            .ToList();
+    }
+
+    private static string Money(decimal amount) =>
+        Math.Round(amount, 2, MidpointRounding.AwayFromZero).ToString("#,##0.00", CultureInfo.InvariantCulture);
+
+    // "990.98", "32.59 (base USD 31.04)" for USD with a surcharge, "1,067.50 ZIG (USD 30.50)".
+    private static string FormatPaid(decimal paid, decimal usd, string currency)
+    {
+        if (currency == "USD")
+        {
+            return Money(paid) == Money(usd) ? Money(paid) : $"{Money(paid)} (base USD {Money(usd)})";
+        }
+
+        return $"{Money(paid)} {currency} (USD {Money(usd)})";
+    }
+
+    // Quantum stores the ZIG currency as ZWG.
+    private static string DisplayCurrency(string? currency)
+    {
+        var code = string.IsNullOrWhiteSpace(currency) ? "UNKNOWN" : currency.Trim().ToUpperInvariant();
+        return code == "ZWG" ? "ZIG" : code;
+    }
+
+    private static int LineHeight(ReportLineStyle style) => style switch
+    {
+        ReportLineStyle.Title => 24,
+        ReportLineStyle.Rule => 10,
+        ReportLineStyle.Bold => 18,
+        _ => 16,
+    };
+
+    public static int MeasureReportLines(IEnumerable<ReportLine> lines) =>
+        40 + lines.Sum(line => LineHeight(line.Style));
+
+    public static void DrawReportLines(Graphics graphics, Rectangle bounds, IEnumerable<ReportLine> lines)
+    {
+        using var titleFont = new Font("Arial", 13F, FontStyle.Bold);
+        using var bodyFont = new Font("Arial", 9F, FontStyle.Regular);
+        using var boldFont = new Font("Arial", 9F, FontStyle.Bold);
+        var y = bounds.Top + 40;
+        foreach (var line in lines)
+        {
+            if (line.Style == ReportLineStyle.Rule)
+            {
+                graphics.DrawLine(Pens.Black, bounds.Left, y + 4, bounds.Right, y + 4);
+            }
+            else
+            {
+                var font = line.Style switch
+                {
+                    ReportLineStyle.Title => titleFont,
+                    ReportLineStyle.Bold => boldFont,
+                    _ => bodyFont,
+                };
+                graphics.DrawString(line.Text, font, Brushes.Black, bounds.Left + line.Indent, y);
+            }
+
+            y += LineHeight(line.Style);
+        }
+    }
+
+    public sealed record SalesDayMethod(string method, string currency, decimal paid, decimal usd, decimal tax_paid, decimal tax_usd);
+
+    public sealed record SalesDayCashier(string cashier, int receipts, decimal returns_usd, List<SalesDayMethod> methods);
+
+    public sealed record SalesDayCancelled(string invoice, bool part, string cashier, decimal paid, string currency);
+
+    public sealed record SalesDaySummary(int receipts, List<SalesDayCashier> cashiers, List<SalesDayCancelled> cancelled);
+
+    /// <summary>
+    /// The end-of-day report's figures for the website, worked out exactly as BuildMovementReportLines
+    /// does, so Lora can show and print the same report for any saved day.
+    /// </summary>
+    public static SalesDaySummary BuildSalesDaySummary(DataTable table)
+    {
+        var cashiers = new SortedDictionary<string, SortedDictionary<string, MethodTotal>>(StringComparer.Ordinal);
+        var returnsUsd = new Dictionary<string, decimal>(StringComparer.Ordinal);
+        var invoiceLines = new Dictionary<string, (int Sold, int Cancelled)>(StringComparer.Ordinal);
+        var invoiceCashiers = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
+        var cancelled = new SortedDictionary<string, (string Cashier, decimal Paid, string Currency)>(StringComparer.Ordinal);
+
+        foreach (DataRow row in table.Rows)
+        {
+            var invoice = row["InvoiceNumber"]?.ToString() ?? string.Empty;
+            var cashier = row["Cashier"]?.ToString() ?? "Unknown";
+            var method = row["PaymentMethod"]?.ToString() ?? "Unknown";
+            var currency = DisplayCurrency(row["Currency"]?.ToString());
+            var rate = Convert.ToDecimal(row["Rate"], CultureInfo.InvariantCulture);
+            var isReturn = Convert.ToInt32(row["IsReturn"], CultureInfo.InvariantCulture) == 1;
+            var lineCount = Convert.ToInt32(row["LineCount"], CultureInfo.InvariantCulture);
+            var usd = Convert.ToDecimal(row["Total"], CultureInfo.InvariantCulture);
+            var tax = Convert.ToDecimal(row["TaxTotal"], CultureInfo.InvariantCulture);
+
+            if (!cashiers.TryGetValue(cashier, out var cashierMethods))
+            {
+                cashiers[cashier] = cashierMethods = new SortedDictionary<string, MethodTotal>(StringComparer.Ordinal);
+            }
+
+            if (!cashierMethods.TryGetValue(method, out var total))
+            {
+                cashierMethods[method] = total = new MethodTotal { Currency = currency };
+            }
+
+            total.Usd += usd;
+            total.Paid += usd * rate;
+            total.TaxUsd += tax;
+            total.TaxPaid += tax * rate;
+
+            if (isReturn)
+            {
+                returnsUsd[cashier] = returnsUsd.GetValueOrDefault(cashier) + usd;
+                cancelled[invoice] = (cashier, cancelled.GetValueOrDefault(invoice).Paid - usd * rate, currency);
+            }
+
+            if (string.IsNullOrWhiteSpace(invoice))
+            {
+                continue;
+            }
+
+            var counts = invoiceLines.GetValueOrDefault(invoice);
+            invoiceLines[invoice] = isReturn
+                ? (counts.Sold, counts.Cancelled + lineCount)
+                : (counts.Sold + lineCount, counts.Cancelled);
+            if (!invoiceCashiers.TryGetValue(invoice, out var names))
+            {
+                invoiceCashiers[invoice] = names = new HashSet<string>(StringComparer.Ordinal);
+            }
+
+            names.Add(cashier);
+        }
+
+        bool IsFullyCancelled(string invoice) =>
+            invoiceLines.TryGetValue(invoice, out var counts) && counts.Cancelled >= counts.Sold;
+        var receipts = invoiceLines.Keys.Where(invoice => !IsFullyCancelled(invoice)).ToList();
+        static decimal R(decimal value) => decimal.Round(value, 6);
+
+        return new SalesDaySummary(
+            receipts.Count,
+            cashiers.Select(cashier => new SalesDayCashier(
+                cashier.Key,
+                receipts.Count(invoice => invoiceCashiers[invoice].Contains(cashier.Key)),
+                R(returnsUsd.GetValueOrDefault(cashier.Key)),
+                cashier.Value.Select(method => new SalesDayMethod(
+                    method.Key, method.Value.Currency, R(method.Value.Paid), R(method.Value.Usd),
+                    R(method.Value.TaxPaid), R(method.Value.TaxUsd))).ToList())).ToList(),
+            cancelled.Select(item => new SalesDayCancelled(
+                item.Key, !IsFullyCancelled(item.Key), item.Value.Cashier, R(item.Value.Paid), item.Value.Currency)).ToList());
+    }
+
+    /// <summary>Prints report lines that Lora built (a sales report run from the website).</summary>
+    public static bool TryPrintReportLines(string printerName, IReadOnlyList<ReportLine> lines, out string error)
+    {
+        error = string.Empty;
+        if (string.IsNullOrWhiteSpace(printerName))
+        {
+            error = "No receipt printer is selected.";
+            return false;
+        }
+
+        try
+        {
+            using var document = new PrintDocument();
+            document.PrinterSettings.PrinterName = printerName;
+            if (!document.PrinterSettings.IsValid)
+            {
+                error = $"The selected printer is unavailable: {printerName}";
+                return false;
+            }
+
+            document.DefaultPageSettings.PaperSize = new PaperSize(
+                "Sales Report", 315, Math.Clamp(MeasureReportLines(lines) + 60, 700, 3200));
+            document.DefaultPageSettings.Margins = new Margins(10, 10, 10, 10);
+            document.PrintPage += (_, eventArgs) =>
+            {
+                DrawReportLines(eventArgs.Graphics!, eventArgs.MarginBounds, lines);
+                eventArgs.HasMorePages = false;
+            };
+
+            document.Print();
+            return true;
+        }
+        catch (Exception ex)
+        {
+            error = ex.Message;
+            return false;
+        }
     }
 
     public static bool TryPrint(

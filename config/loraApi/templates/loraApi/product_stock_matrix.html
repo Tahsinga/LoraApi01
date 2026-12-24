@@ -95,7 +95,7 @@
       <a class="nav-link" href="/stock/movements/history/">Product movements</a>
       <a class="nav-link" href="/products/deleted/">Deleted products</a>
       <a class="nav-link" href="/products/renamed/">Renamed products</a>
-      <a class="nav-link" href="/">Sale control</a>
+      <a class="nav-link" href="/sales/reports/">Sales reports</a><a class="nav-link" href="/">Sale control</a>
       <a class="nav-link" href="/history/">Cancellation history</a>
       {% if user.is_superuser %}<a class="nav-link" href="/users/">User accounts</a>{% endif %}
       <form method="post" action="/logout/" class="logout-form">{% csrf_token %}<button class="logout-button" type="submit">Sign out</button></form>

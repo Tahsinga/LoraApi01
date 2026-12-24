@@ -4612,3 +4612,93 @@ class PosUserManagementTests(TestCase):
 		self.client.post('/api/pos-users/branch/complete/', data=json.dumps({'branch': 'BranchA', 'id': commands[0]['id'], 'success': True}), content_type='application/json', HTTP_X_LORA_BRANCH_KEY=self.keys['BranchA'])
 		self.report('BranchA', [], [])
 		self.assertEqual(self.client.get('/api/pos-users/').json()['users'], [])
+
+
+class SalesReportTests(TestCase):
+	def setUp(self):
+		from loraApi.models import BranchSalesDay, SalesReportPrint
+		self.BranchSalesDay = BranchSalesDay
+		self.SalesReportPrint = SalesReportPrint
+		self.user = get_user_model().objects.create_user(username='reports-user', password='ReportsPass4182!')
+		self.client.force_login(self.user)
+		self.keys = {}
+		for branch in ['Mini Market', 'MVUMA']:
+			BranchHeartbeat.objects.create(branch=branch, last_seen=timezone.now())
+			self.keys[branch] = self.client.post('/api/branches/key/', data=json.dumps({'branch': branch}), content_type='application/json').json()['key']
+		self.day = {
+			'branch': 'Mini Market', 'sale_date': '2026-12-23', 'receipts': 3,
+			'cashiers': [
+				{'cashier': 'Tendai', 'receipts': 1, 'returns_usd': '0', 'methods': [
+					{'method': 'ZIG Cash', 'currency': 'ZIG', 'paid': '1067.5', 'usd': '30.5', 'tax_paid': '0', 'tax_usd': '0'},
+				]},
+				{'cashier': 'Anesu', 'receipts': 2, 'returns_usd': '-4.25', 'methods': [
+					{'method': 'Cash', 'currency': 'USD', 'paid': '990.98', 'usd': '990.98', 'tax_paid': '12.5', 'tax_usd': '12.5'},
+				]},
+			],
+			'cancelled': [{'invoice': '1001', 'part': True, 'cashier': 'Anesu', 'paid': '4.25', 'currency': 'USD'}],
+		}
+
+	def publish(self, body, key=None):
+		extra = {'HTTP_X_LORA_BRANCH_KEY': key} if key else {}
+		return self.client.post('/api/sales/day/', data=json.dumps(body), content_type='application/json', **extra)
+
+	def test_branch_needs_its_key_to_send_sales(self):
+		self.assertEqual(self.publish(self.day).status_code, 403)
+		self.assertEqual(self.publish(self.day, self.keys['MVUMA']).status_code, 403)
+		self.assertEqual(self.publish(self.day, self.keys['Mini Market']).status_code, 200)
+
+	def test_report_is_saved_replaced_and_built_like_the_till_report(self):
+		self.publish(self.day, self.keys['Mini Market'])
+		self.publish(self.day, self.keys['Mini Market'])
+		self.assertEqual(self.BranchSalesDay.objects.count(), 1)
+		data = self.client.get('/api/sales/reports/?date=2026-12-23').json()
+		self.assertEqual(data['users'], ['Anesu', 'Tendai'])
+		self.assertEqual(data['recent_dates'], ['2026-12-23'])
+		report = data['reports'][0]
+		texts = [line['text'] for line in report['lines']]
+		self.assertEqual(texts[0], 'END-OF-DAY SALES REPORT')
+		self.assertIn('Branch: Mini Market', texts)
+		# Users in name order, paid amounts in their own currency, totals in USD.
+		self.assertLess(texts.index('Anesu'), texts.index('Tendai'))
+		self.assertIn('Cash: 990.98', texts)
+		self.assertIn('ZIG Cash: 1,067.50 ZIG (USD 30.50)', texts)
+		self.assertIn('Returns (already taken off): USD -4.25', texts)
+		self.assertIn('All users total: USD 1,021.48', texts)
+		self.assertIn('Total tax: USD 12.50', texts)
+		self.assertIn('Total receipts: 3', texts)
+		self.assertIn('1001 (part)  Anesu  4.25 USD', texts)
+		self.assertEqual(report['total_usd'], '1,021.48')
+
+	def test_one_user_report(self):
+		self.publish(self.day, self.keys['Mini Market'])
+		report = self.client.get('/api/sales/reports/?date=2026-12-23&user=tendai').json()['reports'][0]
+		texts = [line['text'] for line in report['lines']]
+		self.assertEqual(texts[0], 'USER SALES REPORT')
+		self.assertIn('User: Tendai', texts)
+		self.assertNotIn('Anesu', texts)
+		self.assertIn('User total: USD 30.50', texts)
+		self.assertIn('Total receipts: 1', texts)
+		self.assertFalse(any('CANCELLED' in text for text in texts))
+
+	def test_report_prints_at_the_chosen_branch_once(self):
+		self.publish(self.day, self.keys['Mini Market'])
+		response = self.client.post('/api/sales/reports/', data=json.dumps({'date': '2026-12-23', 'print_branch': 'MVUMA'}), content_type='application/json')
+		self.assertEqual(response.status_code, 202)
+		self.assertEqual(self.client.get('/api/sales/reports/print/branch/?branch=MVUMA').status_code, 403)
+		self.assertEqual(self.client.get('/api/sales/reports/print/branch/?branch=Mini%20Market', HTTP_X_LORA_BRANCH_KEY=self.keys['Mini Market']).json()['jobs'], [])
+		jobs = self.client.get('/api/sales/reports/print/branch/?branch=MVUMA', HTTP_X_LORA_BRANCH_KEY=self.keys['MVUMA']).json()['jobs']
+		self.assertEqual(len(jobs), 1)
+		self.assertEqual(jobs[0]['lines'][0]['text'], 'END-OF-DAY SALES REPORT')
+		self.assertEqual(self.client.get('/api/sales/reports/print/branch/?branch=MVUMA', HTTP_X_LORA_BRANCH_KEY=self.keys['MVUMA']).json()['jobs'], [])
+		self.client.post('/api/sales/reports/print/branch/complete/', data=json.dumps({'branch': 'MVUMA', 'id': jobs[0]['id'], 'success': True}), content_type='application/json', HTTP_X_LORA_BRANCH_KEY=self.keys['MVUMA'])
+		self.assertEqual(self.SalesReportPrint.objects.get().status, 'printed')
+
+	def test_print_needs_a_saved_report_and_a_printer_branch_with_a_key(self):
+		self.assertEqual(self.client.post('/api/sales/reports/', data=json.dumps({'date': '2026-12-23', 'print_branch': 'MVUMA'}), content_type='application/json').status_code, 400)
+		self.publish(self.day, self.keys['Mini Market'])
+		self.assertEqual(self.client.post('/api/sales/reports/', data=json.dumps({'date': '2026-12-23', 'print_branch': 'Nowhere'}), content_type='application/json').status_code, 400)
+
+	def test_page_needs_login(self):
+		self.assertEqual(self.client.get('/sales/reports/').status_code, 200)
+		self.client.logout()
+		self.assertEqual(self.client.get('/sales/reports/').status_code, 302)

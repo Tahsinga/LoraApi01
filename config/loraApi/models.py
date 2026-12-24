@@ -479,3 +479,48 @@ class BranchApiKey(models.Model):
 	key_hash = models.CharField(max_length=64)
 	created_by = models.CharField(max_length=255, blank=True, default='')
 	created_at = models.DateTimeField(auto_now=True)
+
+
+class BranchSalesDay(models.Model):
+	"""One branch's end-of-day sales report figures for one day, as its POS worked them out.
+
+	The branch sends the whole day each time it changes, so the row is replaced, not added to.
+	Kept for good, so the report can be shown or printed again for any day.
+	"""
+	branch = models.CharField(max_length=255)
+	sale_date = models.DateField()
+	receipts = models.PositiveIntegerField(default=0)
+	total_usd = models.DecimalField(max_digits=24, decimal_places=6, default=0)
+	# [{cashier, receipts, returns_usd, methods: [{method, currency, paid, usd, tax_paid, tax_usd}]}]
+	cashiers = models.JSONField(default=list, blank=True)
+	# [{invoice, part, cashier, paid, currency}]
+	cancelled = models.JSONField(default=list, blank=True)
+	updated_at = models.DateTimeField()
+
+	class Meta:
+		ordering = ['-sale_date', 'branch']
+		constraints = [
+			models.UniqueConstraint(fields=['sale_date', 'branch'], name='uniq_branch_sales_day'),
+		]
+
+
+class SalesReportPrint(models.Model):
+	"""A sales report run on the website and sent to one branch's receipt printer."""
+	STATUS_CHOICES = [('pending', 'Pending'), ('sent', 'Sent to printer'), ('printed', 'Printed'), ('failed', 'Failed'), ('cancelled', 'Cancelled')]
+
+	job_id = models.CharField(max_length=64, primary_key=True)
+	print_branch = models.CharField(max_length=255)
+	report_branch = models.CharField(max_length=255)
+	report_date = models.DateField()
+	cashier = models.CharField(max_length=150, blank=True, default='')
+	title = models.CharField(max_length=255, blank=True, default='')
+	lines = models.JSONField(default=list, blank=True)
+	status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='pending')
+	error = models.TextField(blank=True, default='')
+	requested_by = models.CharField(max_length=255, blank=True, default='')
+	requested_at = models.DateTimeField(auto_now_add=True)
+	sent_at = models.DateTimeField(null=True, blank=True)
+	completed_at = models.DateTimeField(null=True, blank=True)
+
+	class Meta:
+		ordering = ['-requested_at']

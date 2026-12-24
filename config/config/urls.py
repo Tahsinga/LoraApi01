@@ -19,7 +19,7 @@ import logging
 from django.contrib import admin
 from django.contrib.auth import views as auth_views
 from django.urls import include, path
-from loraApi.views import bandwidth_usage, branch_settings_page, case_links_page, pos_users_page, branch_restore_page, cancellation_history, deleted_products_page, renamed_products_page, favicon, health_check, index, main_stock, movement_adjustments_page, product_movement_history, product_stock_matrix, stock_transfer_history_page, user_management
+from loraApi.views import bandwidth_usage, branch_settings_page, case_links_page, pos_users_page, sales_reports_page, branch_restore_page, cancellation_history, deleted_products_page, renamed_products_page, favicon, health_check, index, main_stock, movement_adjustments_page, product_movement_history, product_stock_matrix, stock_transfer_history_page, user_management
 
 logger = logging.getLogger(__name__)
 
@@ -54,6 +54,7 @@ urlpatterns = [
     path('stock/settings/', branch_settings_page, name='branch_settings_page'),
     path('products/case-links/', case_links_page, name='case_links_page'),
     path('pos-users/', pos_users_page, name='pos_users_page'),
+    path('sales/reports/', sales_reports_page, name='sales_reports_page'),
     path('stock/transfers/history/', stock_transfer_history_page, name='stock_transfer_history_page'),
     path('stock/product-matrix/', product_stock_matrix, name='product_stock_matrix'),
     path('products/deleted/', deleted_products_page, name='deleted_products_page'),

@@ -26,7 +26,7 @@ from django.utils.dateparse import parse_date, parse_datetime, parse_time
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.gzip import gzip_page
 
-from .models import BranchApiKey, BranchCaseReport, BranchCaseSetting, BranchPosReport, BranchPosUser, BranchShift, PosUserCommand, ProductCaseLink, BranchHeartbeat, BranchProductRemoval, BranchVisibility, DeletedProductSighting, DeletionRecord, InvoiceReprintRequest, MainStockBalance, ProductCatalog, ProductDeletionRequest, ProductIdCounter, ProductRename, ProductRenameBranch, RenameIgnoredBranch, SalesReportRequest, SalesReportSchedule, StockMovement, StockTransfer
+from .models import BranchApiKey, BranchSalesDay, SalesReportPrint, BranchCaseReport, BranchCaseSetting, BranchPosReport, BranchPosUser, BranchShift, PosUserCommand, ProductCaseLink, BranchHeartbeat, BranchProductRemoval, BranchVisibility, DeletedProductSighting, DeletionRecord, InvoiceReprintRequest, MainStockBalance, ProductCatalog, ProductDeletionRequest, ProductIdCounter, ProductRename, ProductRenameBranch, RenameIgnoredBranch, SalesReportRequest, SalesReportSchedule, StockMovement, StockTransfer
 from .state_store import sync_users_to_state
 from .branch_restore import MAIN_FALLBACK_SQL, build_restore_script
 
@@ -6466,3 +6466,345 @@ def report_branch_pos_users(request):
         report = BranchPosReport.objects.filter(branch__iexact=branch).first() or BranchPosReport(branch=branch)
         report.save()
     return JsonResponse({'status': 'ok', 'users': len(user_rows), 'shifts': len(shift_rows)})
+
+
+# ---------------------------------------------------------------------------
+# Sales reports: each branch POS sends its end-of-day report figures per day; the website keeps
+# them, shows the report for any day (all users or one user) and can send it to any branch printer.
+# The text is built the same way as the end-of-day report the POS prints.
+# ---------------------------------------------------------------------------
+
+def sales_shop_today():
+    try:
+        zone = ZoneInfo(getattr(settings, 'WHATSAPP_STOCK_TIME_ZONE', '') or 'Africa/Harare')
+    except ZoneInfoNotFoundError:
+        zone = timezone.get_current_timezone()
+    return timezone.now().astimezone(zone).date()
+
+
+def report_money(value):
+    return f"{Decimal(str(value or 0)).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP):,.2f}"
+
+
+def report_paid(paid, usd, currency):
+    # "990.98", "32.59 (base USD 31.04)" for USD with a surcharge, "1,067.50 ZIG (USD 30.50)".
+    if currency == 'USD':
+        return report_money(paid) if report_money(paid) == report_money(usd) else f'{report_money(paid)} (base USD {report_money(usd)})'
+    return f'{report_money(paid)} {currency} (USD {report_money(usd)})'
+
+
+def sales_day_cashiers(day, cashier=''):
+    rows = sorted(day.cashiers or [], key=lambda item: str(item.get('cashier', '')))
+    if cashier:
+        rows = [item for item in rows if str(item.get('cashier', '')).strip().casefold() == cashier.strip().casefold()]
+    return rows
+
+
+def build_sales_report_lines(day, cashier=''):
+    """The report as lines of (text, style, indent), as the POS prints its end-of-day report."""
+    D = lambda value: Decimal(str(value or 0))
+    cashiers = sales_day_cashiers(day, cashier)
+    title = 'USER SALES REPORT' if cashier else 'END-OF-DAY SALES REPORT'
+    lines = [
+        {'text': title, 'style': 'title', 'indent': 0},
+        {'text': f'Branch: {day.branch}', 'style': 'body', 'indent': 0},
+        {'text': f'Date: {day.sale_date.isoformat()}', 'style': 'body', 'indent': 0},
+    ]
+    if cashier:
+        lines.append({'text': f'User: {cashiers[0]["cashier"] if cashiers else cashier}', 'style': 'body', 'indent': 0})
+    lines += [{'text': '', 'style': 'rule', 'indent': 0}, {'text': 'CASHIER PAYMENT TOTALS', 'style': 'bold', 'indent': 0}]
+    methods = {}
+    total_returns = Decimal('0')
+    for item in cashiers:
+        lines.append({'text': str(item.get('cashier', 'Unknown')), 'style': 'bold', 'indent': 0})
+        lines.append({'text': f'Receipts: {int(item.get("receipts") or 0)}', 'style': 'body', 'indent': 10})
+        user_usd = Decimal('0')
+        for method in sorted(item.get('methods') or [], key=lambda entry: str(entry.get('method', ''))):
+            name = str(method.get('method', 'Unknown'))
+            currency = str(method.get('currency') or 'USD')
+            lines.append({'text': f'{name}: {report_paid(D(method.get("paid")), D(method.get("usd")), currency)}', 'style': 'body', 'indent': 10})
+            user_usd += D(method.get('usd'))
+            total = methods.setdefault(name, {'currency': currency, 'paid': Decimal('0'), 'usd': Decimal('0'), 'tax_paid': Decimal('0'), 'tax_usd': Decimal('0')})
+            for key in ('paid', 'usd', 'tax_paid', 'tax_usd'):
+                total[key] += D(method.get(key))
+        returns = D(item.get('returns_usd'))
+        total_returns += returns
+        if returns != 0:
+            lines.append({'text': f'Returns (already taken off): USD {report_money(returns)}', 'style': 'body', 'indent': 10})
+        lines.append({'text': f'User total: USD {report_money(user_usd)}', 'style': 'bold', 'indent': 10})
+
+    lines += [{'text': '', 'style': 'rule', 'indent': 0}, {'text': 'USER TOTALS BY PAYMENT METHOD' if cashier else 'ALL USERS BY PAYMENT METHOD', 'style': 'bold', 'indent': 0}]
+    for name in sorted(methods):
+        total = methods[name]
+        lines.append({'text': f'{name}: {report_paid(total["paid"], total["usd"], total["currency"])}', 'style': 'body', 'indent': 0})
+        lines.append({'text': f'Tax: {report_paid(total["tax_paid"], total["tax_usd"], total["currency"])}', 'style': 'body', 'indent': 10})
+    all_usd = sum((total['usd'] for total in methods.values()), Decimal('0'))
+    lines.append({'text': f'{"User" if cashier else "All users"} total: USD {report_money(all_usd)}', 'style': 'bold', 'indent': 0})
+    lines.append({'text': f'Total tax: USD {report_money(sum((total["tax_usd"] for total in methods.values()), Decimal("0")))}', 'style': 'bold', 'indent': 0})
+    if total_returns != 0:
+        lines.append({'text': f'Returns (already taken off): USD {report_money(total_returns)}', 'style': 'bold', 'indent': 0})
+    receipts = sum(int(item.get('receipts') or 0) for item in cashiers) if cashier else int(day.receipts or 0)
+    lines.append({'text': f'Total receipts: {receipts}', 'style': 'bold', 'indent': 0})
+    cancelled = sorted(day.cancelled or [], key=lambda item: str(item.get('invoice', '')))
+    if cashier:
+        cancelled = [item for item in cancelled if str(item.get('cashier', '')).strip().casefold() == cashier.strip().casefold()]
+    if cancelled:
+        lines += [{'text': '', 'style': 'rule', 'indent': 0}, {'text': f'CANCELLED INVOICES: {len(cancelled)}', 'style': 'bold', 'indent': 0}]
+        for item in cancelled:
+            part = ' (part)' if item.get('part') else ''
+            lines.append({'text': f'{item.get("invoice", "")}{part}  {item.get("cashier", "")}  {report_money(D(item.get("paid")))} {item.get("currency", "")}', 'style': 'body', 'indent': 0})
+    lines.append({'text': '', 'style': 'rule', 'indent': 0})
+    return {'title': title, 'lines': lines, 'total_usd': report_money(all_usd), 'receipts': receipts, 'users': len(cashiers)}
+
+
+@csrf_exempt
+@retry_on_database_lock
+def publish_sales_day(request):
+    """A branch POS sends one day's end-of-day report figures; they replace what it sent before."""
+    if request.method != 'POST':
+        return JsonResponse({'status': 'error', 'message': 'Use POST method'}, status=405)
+
+    def number(value):
+        value = Decimal(str(value if value is not None else 0))
+        if not value.is_finite() or abs(value) >= Decimal('1e15'):
+            raise ValueError
+        return value.quantize(Decimal('0.000001'), rounding=ROUND_HALF_UP)
+
+    try:
+        payload = json.loads(request.body or '{}')
+        branch = str(payload.get('branch') or '').strip()
+        sale_date = parse_date(str(payload.get('sale_date') or ''))
+        if not branch or len(branch) > 255 or sale_date is None or sale_date.year < 2000:
+            raise ValueError
+    except (AttributeError, TypeError, ValueError, json.JSONDecodeError):
+        return JsonResponse({'status': 'error', 'message': 'Branch and sale date are required.'}, status=400)
+    denied = branch_key_error(request, branch)
+    if denied:
+        return denied
+    try:
+        receipts = int(payload.get('receipts') or 0)
+        if not 0 <= receipts < 2**31:
+            raise ValueError
+        cashiers = []
+        total_usd = Decimal('0')
+        for item in payload.get('cashiers') or []:
+            methods = []
+            for method in item.get('methods') or []:
+                entry = {
+                    'method': str(method.get('method') or 'Unknown')[:100],
+                    'currency': str(method.get('currency') or 'USD')[:20],
+                }
+                for key in ('paid', 'usd', 'tax_paid', 'tax_usd'):
+                    entry[key] = str(number(method.get(key)))
+                total_usd += Decimal(entry['usd'])
+                methods.append(entry)
+            user_receipts = int(item.get('receipts') or 0)
+            if not 0 <= user_receipts < 2**31:
+                raise ValueError
+            cashiers.append({
+                'cashier': str(item.get('cashier') or '').strip()[:150] or 'Unknown',
+                'receipts': user_receipts,
+                'returns_usd': str(number(item.get('returns_usd'))),
+                'methods': methods,
+            })
+        cancelled = [
+            {
+                'invoice': str(item.get('invoice') or '')[:100],
+                'part': bool(item.get('part')),
+                'cashier': str(item.get('cashier') or '')[:150],
+                'paid': str(number(item.get('paid'))),
+                'currency': str(item.get('currency') or '')[:20],
+            }
+            for item in (payload.get('cancelled') or [])[:2000]
+        ]
+        if len(cashiers) > 1000:
+            raise ValueError
+    except (AttributeError, TypeError, ValueError, InvalidOperation):
+        return JsonResponse({'status': 'error', 'message': 'The sales figures are not valid.'}, status=400)
+
+    day = BranchSalesDay.objects.filter(branch__iexact=branch, sale_date=sale_date).first() or BranchSalesDay(branch=branch, sale_date=sale_date)
+    day.branch = branch
+    day.receipts = receipts
+    day.total_usd = total_usd
+    day.cashiers = cashiers
+    day.cancelled = cancelled
+    day.updated_at = timezone.now()
+    day.save()
+    return JsonResponse({'status': 'ok', 'branch': branch, 'sale_date': sale_date.isoformat(), 'users': len(cashiers)})
+
+
+@login_required(login_url='/login/')
+def sales_reports_page(request):
+    response = render(request, 'loraApi/sales_reports.html', {'today': sales_shop_today().isoformat()})
+    response['Cache-Control'] = 'no-store, no-cache, must-revalidate, max-age=0'
+    return response
+
+
+def sales_print_job_payload(job):
+    return {
+        'id': job.job_id, 'print_branch': job.print_branch, 'report_branch': job.report_branch,
+        'report_date': job.report_date.isoformat(), 'cashier': job.cashier, 'title': job.title,
+        'status': job.status, 'error': job.error, 'requested_by': job.requested_by,
+        'requested_at': job.requested_at.isoformat() if job.requested_at else None,
+        'completed_at': job.completed_at.isoformat() if job.completed_at else None,
+    }
+
+
+def sales_report_branches(raw):
+    if isinstance(raw, list):
+        values = raw
+    else:
+        values = str(raw or '').split(',')
+    return [str(value).strip() for value in values if str(value).strip()]
+
+
+@login_required(login_url='/login/')
+@csrf_exempt
+@retry_on_database_lock
+def sales_reports_api(request):
+    if request.method == 'GET':
+        day_value = str(request.GET.get('date', '')).strip()
+        report_date = parse_date(day_value) if day_value else sales_shop_today()
+        if report_date is None:
+            return JsonResponse({'status': 'error', 'message': 'Choose a valid date.'}, status=400)
+        cashier = str(request.GET.get('user', '')).strip()
+        wanted = {name.casefold() for name in sales_report_branches(request.GET.get('branches'))}
+        days = list(BranchSalesDay.objects.filter(sale_date=report_date).order_by('branch'))
+        keyed = {item.branch.casefold() for item in BranchApiKey.objects.all()}
+        branch_names = sorted({*known_branch_names(), *(day.branch for day in days)}, key=str.casefold)
+        by_branch = {day.branch.casefold(): day for day in days}
+        reports = []
+        users = set()
+        for day in days:
+            users.update(str(item.get('cashier', '')) for item in day.cashiers or [])
+            if wanted and day.branch.casefold() not in wanted:
+                continue
+            if cashier and not sales_day_cashiers(day, cashier):
+                continue
+            built = build_sales_report_lines(day, cashier)
+            reports.append({'branch': day.branch, 'updated_at': day.updated_at.isoformat(), **built})
+        recent_dates = list(
+            BranchSalesDay.objects.order_by('-sale_date').values_list('sale_date', flat=True).distinct()[:45]
+        )
+        response = JsonResponse({
+            'status': 'ok',
+            'date': report_date.isoformat(),
+            'today': sales_shop_today().isoformat(),
+            'user': cashier,
+            'branches': [
+                {
+                    'name': name,
+                    'has_data': name.casefold() in by_branch,
+                    'total_usd': report_money(by_branch[name.casefold()].total_usd) if name.casefold() in by_branch else None,
+                    'receipts': by_branch[name.casefold()].receipts if name.casefold() in by_branch else 0,
+                    'updated_at': by_branch[name.casefold()].updated_at.isoformat() if name.casefold() in by_branch else None,
+                    'can_print': name.casefold() in keyed,
+                }
+                for name in branch_names
+            ],
+            'users': sorted((user for user in users if user), key=str.casefold),
+            'reports': reports,
+            'recent_dates': [value.isoformat() for value in recent_dates],
+            'jobs': [sales_print_job_payload(job) for job in SalesReportPrint.objects.all()[:15]],
+        })
+        response['Cache-Control'] = 'no-store'
+        return response
+
+    if request.method != 'POST':
+        return JsonResponse({'status': 'error', 'message': 'Use GET or POST method'}, status=405)
+    try:
+        payload = json.loads(request.body or '{}')
+    except json.JSONDecodeError:
+        return JsonResponse({'status': 'error', 'message': 'Invalid JSON'}, status=400)
+    action = str(payload.get('action') or 'print')
+    if action == 'cancel':
+        job = SalesReportPrint.objects.filter(job_id=str(payload.get('id', ''))).first()
+        if job is None:
+            return JsonResponse({'status': 'error', 'message': 'Print not found.'}, status=404)
+        if job.status == 'pending':
+            job.status = 'cancelled'
+            job.completed_at = timezone.now()
+            job.save(update_fields=['status', 'completed_at'])
+        return JsonResponse({'status': 'ok', 'job': sales_print_job_payload(job)})
+
+    report_date = parse_date(str(payload.get('date', '')).strip())
+    cashier = str(payload.get('user', '')).strip()
+    print_branch = {name.casefold(): name for name in known_branch_names()}.get(str(payload.get('print_branch', '')).strip().casefold())
+    if report_date is None:
+        return JsonResponse({'status': 'error', 'message': 'Choose a valid date.'}, status=400)
+    if not print_branch:
+        return JsonResponse({'status': 'error', 'message': 'Choose the branch whose printer should print the report.'}, status=400)
+    if not BranchApiKey.objects.filter(branch__iexact=print_branch).exists():
+        return JsonResponse({'status': 'error', 'message': f'{print_branch} has no branch key yet, so its POS cannot receive prints. Create one on the Settings page.'}, status=400)
+    wanted = {name.casefold() for name in sales_report_branches(payload.get('branches'))}
+    days = [day for day in BranchSalesDay.objects.filter(sale_date=report_date).order_by('branch') if not wanted or day.branch.casefold() in wanted]
+    if cashier:
+        days = [day for day in days if sales_day_cashiers(day, cashier)]
+    if not days:
+        return JsonResponse({'status': 'error', 'message': 'There is no saved report for that day and choice.'}, status=400)
+    jobs = []
+    for day in days:
+        built = build_sales_report_lines(day, cashier)
+        jobs.append(SalesReportPrint.objects.create(
+            job_id=uuid.uuid4().hex,
+            print_branch=print_branch,
+            report_branch=day.branch,
+            report_date=report_date,
+            cashier=cashier,
+            title=f'{built["title"].title()} · {day.branch} · {report_date.isoformat()}{f" · {cashier}" if cashier else ""}',
+            lines=built['lines'],
+            requested_by=request.user.get_username(),
+        ))
+    return JsonResponse({
+        'status': 'accepted',
+        'message': f'{len(jobs)} report{"s" if len(jobs) != 1 else ""} sent to the {print_branch} printer. It prints on the POS\'s next sync.',
+        'jobs': [sales_print_job_payload(job) for job in jobs],
+    }, status=202)
+
+
+@csrf_exempt
+@retry_on_database_lock
+def branch_sales_report_prints(request):
+    """Reports waiting for this branch's printer. Each one is handed out once."""
+    if request.method != 'GET':
+        return JsonResponse({'status': 'error', 'message': 'Use GET method'}, status=405)
+    branch = str(request.GET.get('branch', '')).strip()
+    if not branch:
+        return JsonResponse({'status': 'error', 'message': 'Branch is required.'}, status=400)
+    denied = branch_key_error(request, branch)
+    if denied:
+        return denied
+    now = timezone.now()
+    jobs = []
+    with transaction.atomic():
+        for job in SalesReportPrint.objects.select_for_update().filter(print_branch__iexact=branch, status='pending').order_by('requested_at')[:10]:
+            job.status = 'sent'
+            job.sent_at = now
+            job.save(update_fields=['status', 'sent_at'])
+            jobs.append({'id': job.job_id, 'title': job.title, 'requested_by': job.requested_by, 'lines': job.lines})
+    response = JsonResponse({'status': 'ok', 'jobs': jobs})
+    response['Cache-Control'] = 'no-store'
+    return response
+
+
+@csrf_exempt
+def complete_branch_sales_report_print(request):
+    if request.method != 'POST':
+        return JsonResponse({'status': 'error', 'message': 'Use POST method'}, status=405)
+    try:
+        payload = json.loads(request.body or '{}')
+    except json.JSONDecodeError:
+        return JsonResponse({'status': 'error', 'message': 'Invalid JSON'}, status=400)
+    branch = str(payload.get('branch', '')).strip()
+    denied = branch_key_error(request, branch)
+    if denied:
+        return denied
+    job = SalesReportPrint.objects.filter(job_id=str(payload.get('id', '')), print_branch__iexact=branch).first()
+    if job is None:
+        return JsonResponse({'status': 'error', 'message': 'Print not found for this branch.'}, status=404)
+    if job.status in ('pending', 'sent'):
+        job.status = 'printed' if payload.get('success') else 'failed'
+        job.error = str(payload.get('error', ''))[:2000]
+        job.completed_at = timezone.now()
+        job.save(update_fields=['status', 'error', 'completed_at'])
+    return JsonResponse({'status': 'ok', 'job_status': job.status})

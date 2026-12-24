@@ -30,6 +30,12 @@ public sealed class BranchSyncDashboardForm : Form
     private DateTimeOffset? _caseSettingsReportedAt;
     private bool _caseColumnsMissingLogged;
     private DateTimeOffset? _posUsersReportedAt;
+    private const int SalesDaysStartupDays = 31;
+    private const int SalesDaysHourlyDays = 7;
+    // What Lora already has per day, so only days that changed are sent.
+    private readonly Dictionary<DateTime, string> _publishedSalesDays = new();
+    private string? _publishedSalesDaysBranch;
+    private DateTime? _salesDaysHistoryCheckedAt;
     private string? _publishedStockSnapshotBranch;
 
     public BranchSyncDashboardForm(ConnectionSettings settings, ConnectionForm connectionForm)
@@ -211,6 +217,8 @@ public sealed class BranchSyncDashboardForm : Form
             }
 
             await SyncPosUsersAsync(client, branchName);
+            await PrintSalesReportJobsAsync(client, branchName);
+            await PublishSalesDaysAsync(client, branchName);
             
             // Poll for pending deletions specific to this branch
             var branchFilter = $"?branch={Uri.EscapeDataString(branchName)}&live=1";
@@ -3022,22 +3030,15 @@ public sealed class BranchSyncDashboardForm : Form
             : $"[{DateTime.Now:HH:mm:ss}] ✗ INVOICE REPRINT FAILED: {reprint.invoice} | {error}");
     }
 
-    private async Task ProcessSalesReportAsync(SalesReportRequest report, HttpClient client, string branchName)
+    /// <summary>
+    /// One day's sales per invoice, cashier and payment method. The printed end-of-day report and the
+    /// cashier totals on the website both come from here, so they agree.
+    /// </summary>
+    private DataTable LoadCashierSales(string branchName, DateTime saleDate)
     {
-        var success = false;
-        var rowCount = 0;
-        var error = string.Empty;
-
-        try
-        {
-            if (!DateTime.TryParseExact(report.report_date, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var reportDate))
-            {
-                throw new InvalidOperationException($"Invalid report date: {report.report_date}");
-            }
-
-            using var connection = new SqlConnection(_settings.BuildConnectionString());
-            await connection.OpenAsync();
-                        const string query = @"
+        using var connection = new SqlConnection(_settings.BuildConnectionString());
+        connection.Open();
+        const string query = @"
                             WITH SaleLines AS (
                                 SELECT
                                     m.TranDate,
@@ -3051,7 +3052,10 @@ public sealed class BranchSyncDashboardForm : Form
                                             (COALESCE(m.Quantity, 0) * COALESCE(m.SellingPrice, 0))
                                             - COALESCE(m.DiscountAmt, 0)
                                             - CASE WHEN ROW_NUMBER() OVER (PARTITION BY m.InvoiceNum ORDER BY m.ProductID, m.EntryNo) = 1
-                                                   THEN COALESCE(m.InvDiscount, 0) ELSE 0 END
+                                                   -- Quantum keeps the invoice discount in the paid currency.
+                                                   THEN COALESCE(m.InvDiscount, 0)
+                                                        / CASE WHEN COALESCE(m.ReceiptDisplayRate, 0) = 0 THEN 1 ELSE m.ReceiptDisplayRate END
+                                                   ELSE 0 END
                                             + COALESCE(m.TaxAmt, 0)
                                         )
                                     ) AS decimal(28, 6)) AS SaleTotal
@@ -3066,6 +3070,8 @@ public sealed class BranchSyncDashboardForm : Form
                                     ORDER BY CASE WHEN coid = m.coid THEN 0 ELSE 1 END
                                 ) AS pm
                                 WHERE m.TranDate = @reportDate
+                                  -- 3 = sale, 4 = cancelled sale; stock takes and transfers are not receipts.
+                                  AND m.TranCode IN (3, 4)
                                   AND UPPER(CAST(m.Branch AS nvarchar(100))) = UPPER(@branch)
                                   AND ISNULL(m.IsStockIn, 0) = 0
                             ),
@@ -3092,18 +3098,194 @@ public sealed class BranchSyncDashboardForm : Form
                                 Currency,
                                 Rate,
                                 IsReturn,
-                                CAST(SUM(SaleTotal) AS decimal(28, 2)) AS Total,
-                                CAST(SUM(TaxTotal) AS decimal(28, 2)) AS TaxTotal
+                                COUNT(*) AS LineCount,
+                                -- USD amounts; the report multiplies them by Rate to get what was
+                                -- paid, so they are not rounded here.
+                                CAST(SUM(SaleTotal) AS decimal(28, 6)) AS Total,
+                                CAST(SUM(TaxTotal) AS decimal(28, 6)) AS TaxTotal
                                 FROM Sales
                                     GROUP BY InvoiceNumber, Cashier, PaymentMethod, Currency, Rate, IsReturn
                                     ORDER BY Cashier, InvoiceNumber, PaymentMethod, Currency, Rate, IsReturn;";
 
-            using var command = new SqlCommand(query, connection);
-            command.Parameters.Add("@reportDate", SqlDbType.Int).Value = int.Parse(reportDate.ToString("yyyyMMdd"));
-            command.Parameters.AddWithValue("@branch", branchName);
-            using var adapter = new SqlDataAdapter(command);
-            var table = new DataTable();
-            adapter.Fill(table);
+        using var command = new SqlCommand(query, connection) { CommandTimeout = BranchSqlCommandTimeoutSeconds };
+        command.Parameters.Add("@reportDate", SqlDbType.Int).Value = int.Parse(saleDate.ToString("yyyyMMdd", CultureInfo.InvariantCulture), CultureInfo.InvariantCulture);
+        command.Parameters.AddWithValue("@branch", branchName);
+        using var adapter = new SqlDataAdapter(command);
+        var table = new DataTable();
+        adapter.Fill(table);
+        return table;
+    }
+
+    /// <summary>
+    /// Sends each day's end-of-day report figures to Lora when they changed, so the Sales reports page
+    /// can show and print them for any day. Earlier days are checked at start-up and then hourly: a
+    /// credit note comes off the day of the original sale, and this PC may have been off.
+    /// </summary>
+    private async Task PublishSalesDaysAsync(HttpClient client, string branchName)
+    {
+        if (string.IsNullOrWhiteSpace(_settings.BranchKey))
+        {
+            return;
+        }
+
+        try
+        {
+            var today = DateTime.Today;
+            if (!string.Equals(_publishedSalesDaysBranch, branchName, StringComparison.OrdinalIgnoreCase))
+            {
+                _publishedSalesDays.Clear();
+                _publishedSalesDaysBranch = branchName;
+                _salesDaysHistoryCheckedAt = null;
+            }
+
+            var daysBack = 0;
+            if (_salesDaysHistoryCheckedAt is null)
+            {
+                daysBack = SalesDaysStartupDays;
+            }
+            else if (_salesDaysHistoryCheckedAt.Value.Date != today || DateTime.Now - _salesDaysHistoryCheckedAt.Value >= TimeSpan.FromHours(1))
+            {
+                daysBack = SalesDaysHourlyDays;
+            }
+
+            var sentDays = 0;
+            for (var back = 0; back <= daysBack; back++)
+            {
+                var saleDate = today.AddDays(-back);
+                var summary = await Task.Run(() => ReceiptPrinter.BuildSalesDaySummary(LoadCashierSales(branchName, saleDate)));
+                var previouslySent = _publishedSalesDays.GetValueOrDefault(saleDate);
+                if (summary.cashiers.Count == 0 && previouslySent is null)
+                {
+                    // Nothing sold: never clear what Lora has because this database is empty.
+                    continue;
+                }
+
+                var payload = JsonSerializer.Serialize(new
+                {
+                    branch = branchName,
+                    sale_date = saleDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+                    summary.receipts,
+                    summary.cashiers,
+                    summary.cancelled,
+                });
+                if (payload == previouslySent)
+                {
+                    continue;
+                }
+
+                using var content = new StringContent(payload, Encoding.UTF8, "application/json");
+                using var response = await client.PostAsync($"{_settings.GetApiBaseUrl()}/api/sales/day/", content);
+                if (!response.IsSuccessStatusCode)
+                {
+                    AddSyncLog($"[{DateTime.Now:HH:mm:ss}] WARNING: [SALES] Sales report figures were not sent: {(int)response.StatusCode} {await response.Content.ReadAsStringAsync()}");
+                    return;
+                }
+
+                _publishedSalesDays[saleDate] = payload;
+                sentDays++;
+            }
+
+            if (daysBack > 0)
+            {
+                _salesDaysHistoryCheckedAt = DateTime.Now;
+                foreach (var oldDate in _publishedSalesDays.Keys.Where(date => date < today.AddDays(-SalesDaysStartupDays)).ToList())
+                {
+                    _publishedSalesDays.Remove(oldDate);
+                }
+            }
+
+            if (sentDays > 0)
+            {
+                AddSyncLog($"[{DateTime.Now:HH:mm:ss}] [SALES] Sent sales report figures for {sentDays} day(s) for {branchName}.");
+            }
+        }
+        catch (Exception ex)
+        {
+            AddSyncLog($"[{DateTime.Now:HH:mm:ss}] WARNING: [SALES] Sales report figures were not sent: {ex.Message}");
+        }
+    }
+
+    /// <summary>Prints sales reports that someone on the Lora website sent to this branch's printer.</summary>
+    private async Task PrintSalesReportJobsAsync(HttpClient client, string branchName)
+    {
+        if (string.IsNullOrWhiteSpace(_settings.BranchKey))
+        {
+            return;
+        }
+
+        try
+        {
+            var apiBaseUrl = _settings.GetApiBaseUrl();
+            using var response = await client.GetAsync($"{apiBaseUrl}/api/sales/reports/print/branch/?branch={Uri.EscapeDataString(branchName)}");
+            if (!response.IsSuccessStatusCode)
+            {
+                return;
+            }
+
+            var payload = await response.Content.ReadFromJsonAsync<SalesReportPrintJobsResponse>();
+            foreach (var job in payload?.jobs ?? new List<SalesReportPrintJob>())
+            {
+                var lines = (job.lines ?? new List<SalesReportPrintLine>())
+                    .Select(line => new ReceiptPrinter.ReportLine(
+                        line.text ?? string.Empty,
+                        line.style switch
+                        {
+                            "title" => ReceiptPrinter.ReportLineStyle.Title,
+                            "bold" => ReceiptPrinter.ReportLineStyle.Bold,
+                            "rule" => ReceiptPrinter.ReportLineStyle.Rule,
+                            _ => ReceiptPrinter.ReportLineStyle.Body,
+                        },
+                        Math.Clamp(line.indent, 0, 40)))
+                    .ToList();
+                var success = ReceiptPrinter.TryPrintReportLines(_settings.PrinterName, lines, out var error);
+                AddSyncLog(success
+                    ? $"[{DateTime.Now:HH:mm:ss}] ✓ SALES REPORT PRINTED from Lora: {job.title} (asked by {job.requested_by})"
+                    : $"[{DateTime.Now:HH:mm:ss}] ✗ SALES REPORT FROM LORA NOT PRINTED: {error}");
+                var completion = JsonSerializer.Serialize(new { branch = branchName, id = job.id, success, error });
+                using var content = new StringContent(completion, Encoding.UTF8, "application/json");
+                using var _ = await client.PostAsync($"{apiBaseUrl}/api/sales/reports/print/branch/complete/", content);
+            }
+        }
+        catch (Exception ex)
+        {
+            AddSyncLog($"[{DateTime.Now:HH:mm:ss}] WARNING: [SALES] Sales report print check failed: {ex.Message}");
+        }
+    }
+
+    private sealed class SalesReportPrintJobsResponse
+    {
+        public List<SalesReportPrintJob>? jobs { get; set; }
+    }
+
+    private sealed class SalesReportPrintJob
+    {
+        public string id { get; set; } = string.Empty;
+        public string? title { get; set; }
+        public string? requested_by { get; set; }
+        public List<SalesReportPrintLine>? lines { get; set; }
+    }
+
+    private sealed class SalesReportPrintLine
+    {
+        public string? text { get; set; }
+        public string? style { get; set; }
+        public int indent { get; set; }
+    }
+
+    private async Task ProcessSalesReportAsync(SalesReportRequest report, HttpClient client, string branchName)
+    {
+        var success = false;
+        var rowCount = 0;
+        var error = string.Empty;
+
+        try
+        {
+            if (!DateTime.TryParseExact(report.report_date, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var reportDate))
+            {
+                throw new InvalidOperationException($"Invalid report date: {report.report_date}");
+            }
+
+            var table = await Task.Run(() => LoadCashierSales(branchName, reportDate));
             rowCount = table.Rows.Count;
 
             success = ReceiptPrinter.TryPrintMovementReport(
