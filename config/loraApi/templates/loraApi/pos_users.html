@@ -7,80 +7,83 @@
   <style>
     :root { --ink:#182326; --muted:#6d7b7d; --line:#dbe3df; --paper:#f5f7f4; --white:#fff; --teal:#087f78; --teal-dark:#075d5a; --coral:#d95f4d; --amber:#9a6412; }
     * { box-sizing:border-box; }
-    body { margin:0; color:var(--ink); background:var(--paper); font-family:Georgia,'Times New Roman',serif; }
-    .shell { min-height:100vh; background:radial-gradient(circle at 90% 0,#dceee7 0,transparent 34%),linear-gradient(135deg,#f8faf7 0,#edf3ef 100%); }
-    header, main { max-width:1280px; margin:auto; padding-left:28px; padding-right:28px; }
-    header { display:flex; justify-content:space-between; align-items:end; gap:24px; padding-top:40px; padding-bottom:22px; }
-    .eyebrow { margin:0 0 8px; color:var(--teal); font:700 12px/1.2 Arial,sans-serif; text-transform:uppercase; }
-    h1 { margin:0; font-size:42px; line-height:1; font-weight:500; }
-    h2 { margin:0 0 6px; font-size:22px; font-weight:500; }
-    .nav { display:flex; align-items:center; gap:16px; flex-wrap:wrap; justify-content:flex-end; }
-    .nav a, .logout-button { color:var(--teal-dark); font:700 12px Arial,sans-serif; text-decoration:none; text-transform:uppercase; }
-    .nav a:hover, .logout-button:hover { color:var(--coral); }
-    .nav a[aria-current] { color:var(--ink); }
+    body { margin:0; color:var(--ink); background:var(--paper); font-family:Georgia, 'Times New Roman', serif; }
+    .shell { min-height:100vh; background:radial-gradient(circle at 90% 0, #dceee7 0, transparent 34%), linear-gradient(135deg, #f8faf7 0, #edf3ef 100%); }
+    header { display:flex; justify-content:space-between; align-items:center; gap:24px; max-width:1416px; margin:42px auto 0; padding:26px 28px 20px; border-bottom:1px solid rgba(201,221,213,.8); }
+    .page-title { flex-shrink:0; }
+    .eyebrow { margin:0 0 7px; color:var(--teal); font:700 10px/1.2 Arial,sans-serif; letter-spacing:1.5px; text-transform:uppercase; }
+    h1 { margin:0; font-size:28px; line-height:1; font-weight:500; white-space:nowrap; }
+    .nav { display:flex; align-items:center; gap:3px; flex-wrap:wrap; justify-content:flex-end; padding:5px; background:rgba(231,242,238,.86); border:1px solid #d6e6e0; border-radius:7px; }
+    .nav-link { padding:9px 10px; color:var(--teal-dark); border-radius:4px; font:700 10px Arial,sans-serif; text-decoration:none; text-transform:uppercase; white-space:nowrap; }
+    .nav-link[aria-current="page"] { color:#fff; background:var(--teal); }
+    .nav-link[aria-current="page"]:hover { color:#fff; background:var(--teal-dark); }
+    .nav-link:not([aria-current="page"]):hover { color:var(--coral); background:#fff; }
     .logout-form { display:inline; margin:0; }
-    .logout-button { padding:0; background:none; border:0; cursor:pointer; }
-    main { padding-bottom:48px; }
-    section { margin-bottom:36px; }
-    .tabs { display:flex; gap:4px; margin-bottom:22px; border-bottom:1px solid var(--line); }
-    .tab { padding:10px 16px; color:var(--muted); background:none; border:0; border-bottom:3px solid transparent; cursor:pointer; font:700 12px Arial,sans-serif; text-transform:uppercase; }
-    .tab[aria-selected=true] { color:var(--teal-dark); border-bottom-color:var(--teal); }
-    .sub { margin:0 0 16px; color:var(--muted); font:14px/1.5 Arial,sans-serif; max-width:820px; }
-    .card { padding:20px; margin-bottom:18px; background:var(--white); border:1px solid var(--line); border-radius:5px; }
-    .grid { display:grid; grid-template-columns:repeat(3, 1fr); gap:16px; }
-    label.field { display:block; color:#435153; font:700 11px Arial,sans-serif; text-transform:uppercase; }
-    .hint { display:block; margin-top:4px; color:var(--muted); font:400 12px Arial,sans-serif; text-transform:none; }
-    input[type=text], input[type=password], input[type=search], input[type=date], select { width:100%; height:42px; margin-top:6px; padding:8px 11px; color:var(--ink); background:#fbfcfa; border:1px solid #cbd7d2; border-radius:3px; font:15px Georgia,serif; }
-    input:focus, select:focus { border-color:var(--teal); outline:2px solid #d9efeb; }
+    .logout-button { padding:9px 10px; color:#9c352b; background:transparent; border:0; border-left:1px solid #c9ddd5; cursor:pointer; font:700 10px Arial,sans-serif; text-transform:uppercase; white-space:nowrap; }
+    .logout-button:hover { color:#76271f; background:#fbe9e6; }
+    main { max-width:1416px; margin:auto; padding:22px 28px 54px; }
+    .intro { margin:0 0 18px; color:var(--muted); font:12px/1.5 Arial,sans-serif; }
+    .tabs { display:inline-flex; gap:3px; margin-bottom:20px; padding:4px; background:rgba(231,242,238,.86); border:1px solid #d6e6e0; border-radius:7px; }
+    .tab { padding:9px 14px; color:var(--teal-dark); background:none; border:0; border-radius:4px; cursor:pointer; font:700 10px Arial,sans-serif; letter-spacing:.5px; text-transform:uppercase; }
+    .tab:hover { color:var(--coral); background:#fff; }
+    .tab[aria-selected=true] { color:#fff; background:var(--teal); }
+    .panel { margin-bottom:20px; padding:26px; background:var(--white); border:1px solid var(--line); box-shadow:0 12px 35px rgba(28,62,54,.06); }
+    h2 { margin:0 0 5px; font-size:20px; font-weight:500; }
+    .sub { margin:0 0 18px; color:var(--muted); font:12px/1.5 Arial,sans-serif; max-width:900px; }
+    .grid { display:grid; grid-template-columns:repeat(3, minmax(0, 1fr)); gap:14px; }
+    label.field, p.field { display:block; color:#435153; font:700 10px Arial,sans-serif; letter-spacing:1px; text-transform:uppercase; }
+    .hint { display:block; margin-top:4px; color:var(--muted); font:400 11px Arial,sans-serif; letter-spacing:0; text-transform:none; }
+    input[type=text], input[type=password], input[type=search], input[type=date], select { width:100%; height:46px; margin-top:7px; padding:12px 13px; color:var(--ink); background:#fbfcfa; border:1px solid #cbd7d2; border-radius:2px; outline:none; font:14px Georgia,serif; }
+    input:focus, select:focus { border-color:var(--teal); box-shadow:0 0 0 3px #d9efeb; }
     input[readonly] { color:var(--muted); background:#eef2ef; }
     .checks { display:flex; flex-wrap:wrap; gap:8px 18px; margin-top:10px; }
-    .check { display:inline-flex; align-items:center; gap:7px; font:14px Arial,sans-serif; cursor:pointer; }
-    .check input { width:17px; height:17px; accent-color:var(--teal); cursor:pointer; }
-    .btn { height:40px; padding:0 16px; color:#fff; background:var(--teal); border:0; border-radius:3px; cursor:pointer; font:700 12px Arial,sans-serif; text-transform:uppercase; white-space:nowrap; }
-    .btn:hover { background:var(--teal-dark); }
-    .btn:disabled { background:#9fb5b1; cursor:default; }
-    .btn.small { height:28px; padding:0 9px; font-size:10px; }
-    .btn.ghost { color:var(--teal-dark); background:none; border:1px solid #b9cdc7; }
-    .btn.ghost:hover { background:#eef6f3; }
-    .btn.danger { color:var(--coral); background:none; border:1px solid #efc6bf; }
-    .btn.danger:hover { background:#fbefec; }
+    .check { display:inline-flex; align-items:center; gap:7px; color:var(--ink); font:12px Arial,sans-serif; letter-spacing:0; text-transform:none; cursor:pointer; }
+    .check input { width:16px; height:16px; accent-color:var(--teal); cursor:pointer; }
+    .btn { padding:13px 18px; color:#fff; background:var(--coral); border:0; border-radius:2px; cursor:pointer; font:700 10px Arial,sans-serif; letter-spacing:1.3px; text-transform:uppercase; white-space:nowrap; }
+    .btn:hover { background:#bd4e3e; }
+    .btn:disabled { opacity:.6; cursor:wait; }
+    .btn.teal { background:var(--teal); }
+    .btn.teal:hover { background:var(--teal-dark); }
+    .btn.small { padding:8px 11px; letter-spacing:.5px; }
+    .btn.ghost { color:var(--teal-dark); background:#e7f2ee; border:1px solid #c9ddd5; }
+    .btn.ghost:hover { color:#fff; background:var(--teal); }
+    .btn.danger { color:#a33229; background:#fff0ed; border:1px solid #f0cbc4; }
+    .btn.danger:hover { color:#fff; background:var(--coral); }
     .row-actions { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-top:18px; }
-    .note { min-height:20px; margin:10px 0 0; color:var(--muted); font:13px Arial,sans-serif; }
-    .note.error { color:var(--coral); }
+    .note { min-height:18px; margin:10px 0 0; color:var(--muted); font:12px Arial,sans-serif; }
+    .note.error { color:#a33229; font-weight:700; }
     .note.ok { color:#17633f; }
-    .toolbar { display:flex; gap:12px; align-items:end; flex-wrap:wrap; margin-bottom:12px; }
-    .toolbar input[type=search] { flex:1; min-width:220px; margin:0; }
-    .toolbar select, .toolbar input[type=date] { width:auto; min-width:150px; margin:0; }
-    .toolbar .check { margin-bottom:10px; }
-    .status { color:var(--muted); font:13px Arial,sans-serif; }
-    .table-wrap { overflow:auto; background:var(--white); border:1px solid var(--line); border-radius:5px; }
+    .toolbar { display:flex; gap:12px; align-items:end; flex-wrap:wrap; margin-bottom:12px; padding:10px 14px; background:#f8faf8; border:1px solid var(--line); }
+    .toolbar input[type=search] { flex:1; min-width:220px; margin:0; height:40px; padding:8px 11px; }
+    .toolbar select, .toolbar input[type=date] { width:auto; min-width:150px; height:40px; padding:8px 11px; }
+    .toolbar .check { margin-bottom:12px; }
+    .status { color:var(--muted); font:11px Arial,sans-serif; }
+    .table-wrap { overflow:auto; background:var(--white); border:1px solid var(--line); }
     table { width:100%; border-collapse:collapse; }
-    th { padding:11px 12px; color:var(--muted); border-bottom:1px solid var(--line); text-align:left; font:700 10px Arial,sans-serif; text-transform:uppercase; white-space:nowrap; }
-    th.branch-col { text-align:center; min-width:84px; }
-    td { padding:10px 12px; border-bottom:1px solid var(--line); font:14px Arial,sans-serif; vertical-align:middle; }
-    td.branch-cell { text-align:center; }
+    th { padding:11px 13px; color:var(--muted); background:#f8faf8; border-bottom:1px solid var(--line); text-align:left; font:700 10px Arial,sans-serif; letter-spacing:.8px; text-transform:uppercase; white-space:nowrap; }
+    td { padding:13px; border-bottom:1px solid var(--line); font:11px Arial,sans-serif; vertical-align:middle; }
     tr:last-child td { border-bottom:0; }
-    .name { font:15px Georgia,serif; }
-    .muted { color:var(--muted); font-size:12px; }
-    .pill { display:inline-block; padding:3px 7px; border-radius:4px; font:700 10px Arial,sans-serif; text-transform:uppercase; white-space:nowrap; }
+    tbody tr:hover td { background:#fbfdfc; }
+    .name { font:13px Georgia,serif; }
+    .muted { color:var(--muted); font-size:11px; }
+    .pill { display:inline-block; padding:3px 7px; border-radius:3px; font:700 9px Arial,sans-serif; letter-spacing:.5px; text-transform:uppercase; white-space:nowrap; }
     .pill.admin { background:#e3f0ef; color:var(--teal-dark); }
     .pill.sup { background:#f6ecdc; color:var(--amber); }
     .pill.open { background:#e3f3e9; color:#17633f; }
     .pill.closed { background:#eef2ef; color:#53605e; }
     .pill.pending { background:#fbe9d4; color:#8a4d07; }
     .pill.completed { background:#e3f3e9; color:#17633f; }
-    .pill.failed { background:#f8e3df; color:#a23c2c; }
+    .pill.failed { background:#fff0ed; color:#a33229; }
     .pill.cancelled { background:#eef2ef; color:#53605e; }
-    .pill.online { background:#e3f3e9; color:#17633f; }
-    .pill.offline { background:#eef2ef; color:#53605e; }
-    .access { display:inline-flex; flex-direction:column; align-items:center; gap:2px; cursor:pointer; }
-    .access input { width:18px; height:18px; accent-color:var(--teal); cursor:pointer; }
-    .access small { color:var(--muted); font:10px Arial,sans-serif; }
-    .access small.wait { color:#8a4d07; font-weight:700; }
+    .empty { padding:22px; color:var(--muted); font:12px Arial,sans-serif; }
+    [hidden] { display:none !important; }
+    dialog { width:min(460px, calc(100% - 28px)); padding:22px; color:var(--ink); background:var(--white); border:1px solid var(--line); border-radius:8px; box-shadow:0 18px 60px rgba(0,0,0,.24); }
+    dialog::backdrop { background:rgba(15,29,28,.58); }
+    dialog h3 { margin:0 0 6px; font-weight:500; font-size:20px; }
     table.users { table-layout:fixed; }
     table.users td { vertical-align:top; }
     .bchips { display:flex; flex-wrap:wrap; gap:5px; }
-    .bchip { display:inline-flex; align-items:center; gap:4px; padding:4px 9px; border:1px solid transparent; border-radius:14px; cursor:pointer; font:12px Arial,sans-serif; white-space:nowrap; background:none; }
+    .bchip { display:inline-flex; align-items:center; gap:4px; padding:4px 9px; border:1px solid transparent; border-radius:14px; cursor:pointer; font:11px Arial,sans-serif; white-space:nowrap; background:none; }
     .bchip.active { color:#17633f; background:#e3f3e9; border-color:#c4e5d0; }
     .bchip.active:hover { background:#d2ecdc; }
     .bchip.blocked { color:#6d7b7d; background:#eef2ef; border-color:#dbe3df; text-decoration:line-through; }
@@ -88,44 +91,39 @@
     .bchip.pending { color:#8a4d07; background:#fbe9d4; border-color:#f1d3ad; cursor:default; }
     .bchip.add { color:var(--teal-dark); border:1px dashed #9fc3bb; }
     .bchip.add:hover { background:#eef6f3; }
-    .branch-strip { display:flex; flex-wrap:wrap; gap:6px 14px; margin:0 0 12px; font:12px Arial,sans-serif; color:var(--muted); }
+    .branch-strip { display:flex; flex-wrap:wrap; gap:6px 14px; margin:0 0 12px; padding:10px 14px; background:#f3f8f5; border:1px solid var(--line); font:11px Arial,sans-serif; color:var(--muted); }
     .branch-strip span { display:inline-flex; align-items:center; gap:5px; }
     .dot { width:8px; height:8px; border-radius:50%; background:#b9c4c1; }
     .dot.on { background:#2e9d5b; }
-    .nokey { color:#a23c2c; font-weight:700; }
+    .nokey { color:#a33229; font-weight:700; }
     .user-actions { display:flex; gap:6px; flex-wrap:wrap; justify-content:flex-end; }
-    .warn { margin:10px 0 0; padding:10px 12px; color:#8a2f22; background:#fbefec; border:1px solid #efc6bf; border-radius:4px; font:13px/1.5 Arial,sans-serif; }
-    .empty { padding:22px; color:var(--muted); font:14px Arial,sans-serif; }
-    [hidden] { display:none !important; }
-    dialog { width:min(440px, 92vw); padding:22px; border:1px solid var(--line); border-radius:6px; box-shadow:0 20px 60px rgba(24,35,38,.25); }
-    dialog::backdrop { background:rgba(24,35,38,.35); }
-    dialog h3 { margin:0 0 6px; font-weight:500; font-size:20px; }
-    @media (max-width:900px) { .grid { grid-template-columns:1fr; } }
-    @media (max-width:700px) {
-      header { display:block; padding:26px 16px 22px; }
-      .nav { justify-content:flex-start; margin-top:18px; }
-      h1 { font-size:34px; }
-      main { padding:0 14px 32px; }
+    .warn { margin:10px 0 0; padding:10px 12px; color:#8a2f22; background:#fff0ed; border:1px solid #f0cbc4; font:12px/1.5 Arial,sans-serif; }
+    @media (max-width:900px) {
+      header { display:block; margin-top:0; padding:22px 16px 16px; }
+      .nav { justify-content:flex-start; margin-top:14px; }
+      main { padding:18px 14px 40px; }
+      .grid { grid-template-columns:1fr; }
     }
   </style>
 </head>
 <body>
 <div class="shell">
   <header>
-    <div><p class="eyebrow">Lora operations</p><h1>POS users and shifts</h1></div>
-    <nav class="nav"><a href="/stock/">Main stock</a><a href="/products/case-links/">Parent / child</a><a href="/pos-users/" aria-current="page">POS users</a><a href="/stock/settings/">Settings</a><a href="/users/">Lora accounts</a><form method="post" action="/logout/" class="logout-form">{% csrf_token %}<button type="submit" class="logout-button">Sign out</button></form></nav>
+    <div class="page-title"><p class="eyebrow">Lora operations</p><h1>POS users and shifts</h1></div>
+    <nav class="nav" aria-label="Main navigation"><a class="nav-link" href="/stock/">Main stock</a><a class="nav-link" href="/stock/product-matrix/">Branch stock matrix</a><a class="nav-link" href="/stock/movement-adjustments/">Movement adjustments</a><a class="nav-link" href="/stock/movements/history/">Product movements</a><a class="nav-link" href="/stock/restore/">Branch restore</a><a class="nav-link" href="/products/deleted/">Deleted products</a><a class="nav-link" href="/products/case-links/">Parent / child</a>{% if user.is_superuser %}<a class="nav-link" href="/pos-users/" aria-current="page">POS users</a>{% endif %}<a class="nav-link" href="/products/renamed/">Renamed products</a><a class="nav-link" href="/">Sale control</a><a class="nav-link" href="/history/">Cancellation history</a><a class="nav-link" href="/stock/settings/">Settings</a>{% if user.is_superuser %}<a class="nav-link" href="/users/">User accounts</a>{% endif %}<form method="post" action="/logout/" class="logout-form">{% csrf_token %}<button type="submit" class="logout-button">Sign out</button></form></nav>
   </header>
   <main>
+    <p class="intro">Create Quantum POS users, choose the branches they can log in at, change passwords and manage shifts at every branch.</p>
     <div class="tabs" role="tablist">
       <button class="tab" role="tab" aria-selected="true" data-tab="users">Users</button>
       <button class="tab" role="tab" aria-selected="false" data-tab="shifts">Shifts</button>
       <button class="tab" role="tab" aria-selected="false" data-tab="log">Changes</button>
     </div>
 
-    <section id="tab-users">
+    <section id="tab-users" class="panel">
       <p class="sub">These are the users of the Quantum POS at each branch. Green ✓ branches are where the user can log in; click one to block them there, click a grey ✗ one to let them back in, and use + Branch to add them to another branch. Each branch's POS applies the change on its next sync (within a minute when online). Passwords go to the branch once and are not kept in Lora.</p>
 
-      <div id="editor" class="card" hidden>
+      <div id="editor" class="panel" style="background:#f8faf8; box-shadow:none;" hidden>
         <h2 id="editor-title">New POS user</h2>
         <div class="grid">
           <div><label class="field" for="ed-username">Username</label><input id="ed-username" type="text" autocomplete="off" maxlength="100"></div>
@@ -147,14 +145,14 @@
 
       <div class="toolbar">
         <input id="user-filter" type="search" placeholder="Filter users" aria-label="Filter users">
-        <button id="new-user" class="btn" type="button">New user</button>
+        <button id="new-user" class="btn teal" type="button">New user</button>
       </div>
       <p id="users-status" class="status" role="status">Loading...</p>
       <div id="branch-strip" class="branch-strip"></div>
       <div id="users-table" class="table-wrap"><p class="empty">Loading...</p></div>
     </section>
 
-    <section id="tab-shifts" hidden>
+    <section id="tab-shifts" class="panel" hidden>
       <p class="sub">Shifts from the last 7 days, as each branch's POS reports them. Close a shift a cashier left open, or reopen one closed by mistake.</p>
       <div class="toolbar">
         <div><label class="field" for="shift-branch">Branch</label><select id="shift-branch"><option value="">All branches</option></select></div>
@@ -165,7 +163,7 @@
       <div id="shifts-table" class="table-wrap"><p class="empty">Loading...</p></div>
     </section>
 
-    <section id="tab-log" hidden>
+    <section id="tab-log" class="panel" hidden>
       <p class="sub">The last 100 changes sent to branches. A change waits until that branch's POS is online.</p>
       <div id="log-table" class="table-wrap"><p class="empty">Loading...</p></div>
     </section>
@@ -192,7 +190,7 @@
   <div id="del-branches" class="checks"></div>
   <p class="warn">A branch will refuse to delete its last admin user.</p>
   <div class="row-actions">
-    <button id="del-save" class="btn" style="background:var(--coral);" type="button">Delete user</button>
+    <button id="del-save" class="btn" type="button">Delete user</button>
     <button id="del-cancel" class="btn ghost" type="button">Cancel</button>
   </div>
   <p id="del-note" class="note" role="status"></p>
@@ -272,7 +270,7 @@
       $('#users-table').innerHTML = `<p class="empty">${users.length ? 'No users match your filter.' : 'No POS users reported yet. A branch reports its users once its POSViewer has a branch key.'}</p>`;
       return;
     }
-    $('#users-table').innerHTML = `<table class="users"><thead><tr><th style="width:20%">User</th><th style="width:12%">Role</th><th>Can log in at</th><th style="width:230px"></th></tr></thead><tbody>${rows.map(user => {
+    $('#users-table').innerHTML = `<table class="users"><thead><tr><th style="width:20%">User</th><th style="width:12%">Role</th><th>Can log in at</th><th style="width:290px"></th></tr></thead><tbody>${rows.map(user => {
       const known = branches.map(branch => branch.name).filter(name => user.branches[name] && (user.branches[name].state !== 'absent' || user.branches[name].pending));
       return `<tr>
         <td><div class="name">${escapeHtml(user.username)}</div><div class="muted">${escapeHtml(user.real_name)}</div></td>
@@ -541,5 +539,6 @@
   load();
   setInterval(() => { if (!document.querySelector('dialog[open]')) load(); }, 30000);
 </script>
+{% include 'loraApi/_bandwidth_meter.html' %}
 </body>
 </html>
