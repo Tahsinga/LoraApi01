@@ -322,7 +322,7 @@
     if (!button) return;
     const name = button.dataset.keyBranch;
     const branch = branches.find(item => item.name === name);
-    if (branch?.has_key && !confirm(`Replace the key for ${name}? Its POSViewer stops collecting POS user changes until you enter the new key there.`)) return;
+    if (branch && branch.has_key && !confirm(`Replace the key for ${name}? Its POSViewer stops collecting POS user changes until you enter the new key there.`)) return;
     button.disabled = true;
     try {
       const response = await fetch('/api/branches/key/', {
