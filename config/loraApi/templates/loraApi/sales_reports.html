@@ -73,6 +73,65 @@
     .empty { margin:18px 0 0; padding:26px; color:var(--muted); background:#fbfcfa; border:1px dashed #cbd7d2; border-radius:6px; font:12px Arial,sans-serif; text-align:center; }
     /* Branch totals */
     .overview-head { display:flex; justify-content:space-between; align-items:flex-start; gap:12px; flex-wrap:wrap; }
+    .overview-tools { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
+    .day-picker { display:inline-flex; align-items:center; gap:3px; padding:4px; background:rgba(231,242,238,.86); border:1px solid #d6e6e0; border-radius:7px; }
+    .day-picker input[type=date] { height:30px; margin:0; padding:0 8px; color:var(--teal-dark); background:#fff; border:1px solid #d6e6e0; border-radius:4px; outline:none; font:700 12px Arial,sans-serif; }
+    .day-picker input[type=date]:focus { border-color:var(--teal); }
+    .dp-btn, .dp-chip { height:30px; padding:0 10px; color:var(--teal-dark); background:transparent; border:0; border-radius:4px; cursor:pointer; font:700 10px Arial,sans-serif; text-transform:uppercase; }
+    .dp-btn { padding:0 9px; font-size:9px; }
+    .dp-btn:hover, .dp-chip:hover { color:var(--coral); background:#fff; }
+    .dp-chip.on { color:#fff; background:var(--teal); }
+    .dp-btn:disabled { opacity:.35; cursor:not-allowed; }
+    .dp-btn:disabled:hover { color:var(--teal-dark); background:transparent; }
+    /* KPI strip */
+    .kpis { display:grid; grid-template-columns:repeat(4, minmax(0,1fr)); gap:12px; margin:6px 0 18px; }
+    .kpi { padding:14px 16px; background:linear-gradient(160deg,#fff 0,#f6faf8 100%); border:1px solid #e1e8e4; border-radius:10px; }
+    .kpi span { display:block; color:var(--muted); font:700 9px Arial,sans-serif; letter-spacing:1.2px; text-transform:uppercase; }
+    .kpi strong { display:block; margin-top:6px; color:var(--teal-dark); font:700 22px/1.1 Arial,sans-serif; font-variant-numeric:tabular-nums; }
+    .kpi small { display:block; margin-top:4px; color:var(--muted); font:11px Arial,sans-serif; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+    .kpi.main { color:#fff; background:linear-gradient(150deg,#0a8b83 0,#075d5a 100%); border-color:#075d5a; box-shadow:0 10px 24px rgba(8,127,120,.22); }
+    .kpi.main span, .kpi.main small { color:rgba(255,255,255,.78); }
+    .kpi.main strong { color:#fff; font-size:26px; }
+    /* Branch cards */
+    .branch-cards { display:grid; grid-template-columns:repeat(auto-fill, minmax(340px, 1fr)); gap:16px; }
+    .bcard { position:relative; display:flex; flex-direction:column; overflow:hidden; background:#fff; border:1px solid #e1e8e4; border-radius:12px; box-shadow:0 10px 26px rgba(28,62,54,.07); transition:transform .15s, box-shadow .15s; }
+    .bcard:hover { transform:translateY(-2px); box-shadow:0 16px 34px rgba(28,62,54,.11); }
+    .bcard::before { content:''; position:absolute; inset:0 0 auto 0; height:4px; background:linear-gradient(90deg,var(--teal),#3fb6a8); }
+    .bcard-head { display:flex; justify-content:space-between; align-items:flex-start; gap:10px; padding:18px 18px 4px; }
+    .bcard-name { margin:0; color:var(--ink); font:500 19px Georgia,serif; }
+    .bcard-rank { display:inline-block; margin-right:6px; color:var(--muted); font:700 11px Arial,sans-serif; }
+    .bcard .dot { margin-top:4px; }
+    .bcard-total { padding:4px 18px 0; }
+    .bcard-total strong { color:var(--teal-dark); font:700 30px/1 Arial,sans-serif; font-variant-numeric:tabular-nums; letter-spacing:-.5px; }
+    .bcard-total span { margin-left:6px; color:var(--muted); font:700 10px Arial,sans-serif; text-transform:uppercase; }
+    .bcard-meta { display:flex; gap:14px; flex-wrap:wrap; padding:8px 18px 0; color:var(--muted); font:11px Arial,sans-serif; }
+    .bcard-meta b { color:var(--ink); font-weight:700; }
+    .share { display:flex; align-items:center; gap:8px; padding:12px 18px 4px; }
+    .share-track { flex:1; height:7px; background:#e8eeea; border-radius:999px; overflow:hidden; }
+    .share-track span { display:block; height:100%; background:linear-gradient(90deg,var(--teal),#3fb6a8); border-radius:999px; }
+    .share em { min-width:38px; color:var(--teal-dark); font:700 11px Arial,sans-serif; font-style:normal; text-align:right; }
+    .bcard-users { margin:12px 18px 0; padding:0; list-style:none; border-top:1px solid #edf2ef; }
+    .bcard-users li { display:grid; grid-template-columns:28px minmax(0,1fr) auto; align-items:center; gap:10px; padding:9px 0; border-bottom:1px solid #f1f5f3; cursor:pointer; }
+    .bcard-users li:last-child { border-bottom:0; }
+    .bcard-users li:hover .u-name { color:var(--coral); }
+    .avatar { display:inline-grid; place-items:center; width:28px; height:28px; color:var(--teal-dark); background:#e3f1ec; border-radius:50%; font:700 11px Arial,sans-serif; text-transform:uppercase; }
+    .u-name { display:block; overflow:hidden; color:var(--ink); font:700 12px Arial,sans-serif; text-overflow:ellipsis; white-space:nowrap; }
+    .u-sub { display:block; color:var(--muted); font:10px Arial,sans-serif; }
+    .u-bar { display:block; height:3px; margin-top:4px; background:#edf2ef; border-radius:2px; overflow:hidden; }
+    .u-bar i { display:block; height:100%; background:#7cc6bb; }
+    .u-amt { color:var(--teal-dark); font:700 14px Arial,sans-serif; font-variant-numeric:tabular-nums; text-align:right; }
+    .u-amt small { display:block; color:#a53b2e; font:700 9px Arial,sans-serif; }
+    .bcard-foot { display:flex; justify-content:space-between; align-items:center; gap:8px; margin-top:auto; padding:12px 14px 12px 18px; background:#f7faf8; border-top:1px solid #edf2ef; }
+    .bcard-foot .when { color:var(--muted); font:10px Arial,sans-serif; }
+    .bcard-foot .acts { display:flex; gap:4px; }
+    .act { height:28px; padding:0 11px; color:var(--teal-dark); background:#fff; border:1px solid #d6e6e0; border-radius:4px; cursor:pointer; font:700 10px Arial,sans-serif; text-transform:uppercase; }
+    .act:hover { color:#fff; background:var(--teal); border-color:var(--teal); }
+    .act.print { color:#fff; background:var(--coral); border-color:var(--coral); }
+    .act.print:hover { background:#bd4e3e; border-color:#bd4e3e; }
+    .quiet { display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin-top:14px; color:var(--muted); font:700 10px Arial,sans-serif; text-transform:uppercase; }
+    .quiet .q { padding:5px 9px; background:#f1f5f3; border-radius:999px; }
+    .quiet .q.on::before { content:''; display:inline-block; width:6px; height:6px; margin-right:5px; border-radius:50%; background:#1f9d55; vertical-align:1px; }
+    @media (max-width: 900px) { .kpis { grid-template-columns:repeat(2, minmax(0,1fr)); } .branch-cards { grid-template-columns:1fr; } }
     .live { display:inline-flex; align-items:center; gap:7px; padding:6px 10px; color:var(--teal-dark); background:rgba(231,242,238,.86); border:1px solid #d6e6e0; border-radius:999px; font:700 10px Arial,sans-serif; text-transform:uppercase; }
     .live::before { content:''; width:8px; height:8px; border-radius:50%; background:#9aa9a4; }
     .live.on::before { background:#1f9d55; box-shadow:0 0 0 0 rgba(31,157,85,.5); animation:pulse 1.8s infinite; }
@@ -129,8 +188,22 @@
   <main>
     <p class="intro">Each branch's POS sends its end-of-day sales report to Lora as the day goes on, and every day is kept. Pick a day, the branches and a user to see the report, then choose which branch's printer prints it. Amounts are tax inclusive, as on the till.</p>
     <section class="panel">
-      <div class="overview-head"><div><h2>Branch totals</h2><p id="overview-sub" class="sub">Sales per branch for the day, tax inclusive, with returns taken off.</p></div><span id="live-badge" class="live">Live</span></div>
-      <div id="branch-overview"></div>
+      <div class="overview-head">
+        <div><h2>Branch totals</h2><p id="overview-sub" class="sub">Sales per branch for the day, tax inclusive, with returns taken off.</p></div>
+        <div class="overview-tools">
+          <div class="day-picker" role="group" aria-label="Day">
+            <button id="day-prev" class="dp-btn" type="button" aria-label="Previous day">&#9664;</button>
+            <input id="overview-date" type="date" aria-label="Day to show">
+            <button id="day-next" class="dp-btn" type="button" aria-label="Next day">&#9654;</button>
+            <button id="ov-yesterday" class="dp-chip" type="button">Yesterday</button>
+            <button id="ov-today" class="dp-chip" type="button">Today</button>
+          </div>
+          <span id="live-badge" class="live">Live</span>
+        </div>
+      </div>
+      <div id="overview-kpis" class="kpis"></div>
+      <div id="branch-overview" class="branch-cards"></div>
+      <div id="branch-quiet" class="quiet"></div>
       <h3 class="sub-head">User totals</h3>
       <div id="user-overview"></div>
     </section>
@@ -237,19 +310,31 @@
   function renderOverview() {
     const number = value => Number(String(value || '0').replace(/,/g, ''));
     const money = value => value.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-    const rows = [...state.branches].sort((a, b) => (b.has_data - a.has_data) || (number(b.total_usd) - number(a.total_usd)) || a.name.localeCompare(b.name));
-    const top = Math.max(1, ...rows.map(branch => number(branch.total_usd)));
-    const withData = rows.filter(branch => branch.has_data);
-    const grand = withData.reduce((sum, branch) => sum + number(branch.total_usd), 0);
-    const receipts = withData.reduce((sum, branch) => sum + branch.receipts, 0);
     const byBranch = {};
     (state.user_totals || []).forEach(item => { (byBranch[item.branch] = byBranch[item.branch] || []).push(item); });
+    const selling = state.branches.filter(branch => branch.has_data).sort((a, b) => number(b.total_usd) - number(a.total_usd));
+    const quiet = state.branches.filter(branch => !branch.has_data);
+    const grand = selling.reduce((sum, branch) => sum + number(branch.total_usd), 0);
+    const receipts = selling.reduce((sum, branch) => sum + branch.receipts, 0);
+    const topUser = (state.user_totals || [])[0];
     const isToday = state.date === state.today;
     const badge = $('#live-badge');
     badge.className = `live${isToday ? ' on' : ''}`;
-    badge.textContent = isToday ? 'Live · updates every 15 s' : `Saved day · ${state.date}`;
-    $('#overview-sub').textContent = `${isToday ? 'Today' : state.date}: ${withData.length} of ${rows.length} branches have sent sales. Tax inclusive, returns taken off.`;
-    $('#branch-overview').innerHTML = `<table class="branch-table"><thead><tr><th>Branch</th><th>POS</th><th class="num">Total (USD)</th><th class="num">Receipts</th><th>Users</th><th>Last update</th><th></th></tr></thead><tbody>${rows.map(branch => `<tr class="${branch.has_data ? '' : 'no-data'}"><td><span class="bname">${escapeHtml(branch.name)}</span>${branch.has_data ? `<div class="bar-fill"><span style="width:${Math.round(number(branch.total_usd) / top * 100)}%"></span></div>` : ''}</td><td><span class="dot ${branch.online ? 'on' : 'off'}">${branch.online ? 'Online' : 'Offline'}</span></td><td class="num total">${branch.has_data ? escapeHtml(branch.total_usd) : '—'}</td><td class="num">${branch.has_data ? branch.receipts.toLocaleString() : '—'}</td><td>${branch.has_data ? `<div class="user-chips">${(byBranch[branch.name] || []).map(item => `<button class="user-chip" type="button" data-user-report="${escapeHtml(item.user)}" data-user-branch="${escapeHtml(branch.name)}" title="Open ${escapeHtml(item.user)}'s report">${escapeHtml(item.user)} <strong>${escapeHtml(item.total_usd)}</strong></button>`).join('') || '—'}</div>` : '—'}</td><td>${branch.has_data ? escapeHtml(stamp(branch.updated_at)) : (branch.can_print ? 'No sales sent yet' : 'No branch key')}</td><td>${branch.has_data ? `<button class="chip" type="button" data-only-branch="${escapeHtml(branch.name)}">View report</button>` : ''}</td></tr>`).join('')}</tbody><tfoot><tr><td>All branches</td><td></td><td class="num total">${money(grand)}</td><td class="num">${receipts.toLocaleString()}</td><td></td><td colspan="2"></td></tr></tfoot></table>`;
+    badge.textContent = isToday ? 'Live · updates every 15 s' : 'Saved day';
+    const dayName = new Intl.DateTimeFormat(undefined, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }).format(new Date(`${state.date}T12:00:00`));
+    $('#overview-sub').textContent = `${isToday ? 'Today, ' : ''}${dayName}. Tax inclusive, returns taken off.`;
+    $('#overview-date').value = state.date;
+    $('#day-next').disabled = state.date >= state.today;
+    $('#ov-today').classList.toggle('on', isToday);
+    $('#ov-yesterday').classList.toggle('on', state.date === shiftDate(state.today, -1));
+    $('#overview-kpis').innerHTML = `<div class="kpi main"><span>Total sales</span><strong>USD ${money(grand)}</strong><small>${selling.length} branch${selling.length === 1 ? '' : 'es'} selling</small></div><div class="kpi"><span>Receipts</span><strong>${receipts.toLocaleString()}</strong><small>${receipts ? `USD ${money(grand / receipts)} average` : 'No receipts yet'}</small></div><div class="kpi"><span>Users selling</span><strong>${(state.user_totals || []).length}</strong><small>across all branches</small></div><div class="kpi"><span>Top user</span><strong>${topUser ? escapeHtml(topUser.total_usd) : '—'}</strong><small>${topUser ? `${escapeHtml(topUser.user)} · ${escapeHtml(topUser.branch)}` : 'No sales yet'}</small></div>`;
+    $('#branch-overview').innerHTML = selling.length ? selling.map((branch, index) => {
+      const users = byBranch[branch.name] || [];
+      const topAmount = Math.max(1, ...users.map(item => item.total));
+      const share = grand ? Math.round(number(branch.total_usd) / grand * 100) : 0;
+      return `<article class="bcard"><div class="bcard-head"><h3 class="bcard-name"><span class="bcard-rank">#${index + 1}</span>${escapeHtml(branch.name)}</h3><span class="dot ${branch.online ? 'on' : 'off'}">${branch.online ? 'Online' : 'Offline'}</span></div><div class="bcard-total"><strong>${escapeHtml(branch.total_usd)}</strong><span>USD</span></div><div class="bcard-meta"><span><b>${branch.receipts.toLocaleString()}</b> receipts</span><span><b>${users.length}</b> user${users.length === 1 ? '' : 's'}</span>${branch.receipts ? `<span>avg <b>${money(number(branch.total_usd) / branch.receipts)}</b></span>` : ''}</div><div class="share"><div class="share-track"><span style="width:${share}%"></span></div><em>${share}%</em></div><ul class="bcard-users">${users.map(item => `<li data-user-report="${escapeHtml(item.user)}" data-user-branch="${escapeHtml(branch.name)}" title="Open ${escapeHtml(item.user)}'s report"><span class="avatar">${escapeHtml(item.user.slice(0, 2))}</span><span><span class="u-name">${escapeHtml(item.user)}</span><span class="u-sub">${item.receipts.toLocaleString()} receipts · ${item.methods.map(method => escapeHtml(method.method)).join(', ')}</span><span class="u-bar"><i style="width:${Math.round(item.total / topAmount * 100)}%"></i></span></span><span class="u-amt">${escapeHtml(item.total_usd)}${item.returns_usd !== '0.00' ? `<small>returns ${escapeHtml(item.returns_usd)}</small>` : ''}</span></li>`).join('')}</ul><div class="bcard-foot"><span class="when">Updated ${escapeHtml(stamp(branch.updated_at))}</span><span class="acts"><button class="act" type="button" data-only-branch="${escapeHtml(branch.name)}">View report</button>${branch.can_print || state.branches.some(item => item.can_print) ? `<button class="act print" type="button" data-print-one="${escapeHtml(branch.name)}">Print</button>` : ''}</span></div></article>`;
+    }).join('') : `<p class="empty">No branch has sent sales for ${escapeHtml(dayName)} yet.</p>`;
+    $('#branch-quiet').innerHTML = quiet.length ? `<span>No sales yet:</span>${quiet.map(branch => `<span class="q${branch.online ? ' on' : ''}" title="${branch.can_print ? 'Has a branch key' : 'No branch key yet'}">${escapeHtml(branch.name)}</span>`).join('')}` : '';
   }
 
   function renderUserOverview() {
@@ -297,6 +382,14 @@
   }
 
   dateInput.value = todayValue;
+  dateInput.max = todayValue;
+  document.querySelector('#overview-date').max = todayValue;
+  const goToDay = value => { if (!value) return; dateInput.value = value > todayValue ? todayValue : value; setNote(''); load(); };
+  $('#overview-date').addEventListener('change', event => goToDay(event.target.value));
+  $('#day-prev').addEventListener('click', () => goToDay(shiftDate(dateInput.value || todayValue, -1)));
+  $('#day-next').addEventListener('click', () => goToDay(shiftDate(dateInput.value || todayValue, 1)));
+  $('#ov-today').addEventListener('click', () => goToDay(todayValue));
+  $('#ov-yesterday').addEventListener('click', () => goToDay(shiftDate(todayValue, -1)));
   dateInput.addEventListener('change', () => { setNote(''); load(); });
   $('#day-today').addEventListener('click', () => { dateInput.value = todayValue; setNote(''); load(); });
   $('#day-yesterday').addEventListener('click', () => { dateInput.value = shiftDate(todayValue, -1); setNote(''); load(); });
