@@ -1140,16 +1140,37 @@ public sealed class BranchSyncDashboardForm : Form
                 return null;
 
             case "close_shift":
-                using (var close = StoredProcedure(connection, "CloseShift"))
+            {
+                // Quantum's CloseShift procedure matches on branch (which it is never given here)
+                // and ignores the date, so close exactly this shift row instead.
+                var shiftToday = Convert.ToInt32(DateTime.Today.ToString("yyyyMMdd", CultureInfo.InvariantCulture), CultureInfo.InvariantCulture);
+                var dayOver = command.shift_date < shiftToday;
+                using var close = new SqlCommand(@"
+                    UPDATE [dbo].[ShiftDetail]
+                    SET IsClosed = 1, EndTime = @endtime, shiftenddate = @enddate
+                    WHERE ShiftUser = @shiftuser AND ShiftName = @shiftname AND ShiftDate = @shiftdate AND ISNULL(IsClosed, 0) = 0;", connection) { CommandTimeout = BranchSqlCommandTimeoutSeconds };
+                close.Parameters.AddWithValue("@shiftuser", username);
+                close.Parameters.AddWithValue("@shiftname", command.shift_name ?? string.Empty);
+                close.Parameters.AddWithValue("@shiftdate", command.shift_date);
+                close.Parameters.AddWithValue("@endtime", dayOver ? 2359 : Convert.ToInt32(DateTime.Now.ToString("HHmm", CultureInfo.InvariantCulture), CultureInfo.InvariantCulture));
+                close.Parameters.AddWithValue("@enddate", dayOver ? command.shift_date : shiftToday);
+                var closed = await close.ExecuteNonQueryAsync();
+                if (closed == 0)
                 {
-                    close.Parameters.AddWithValue("coid", coid);
-                    close.Parameters.AddWithValue("shiftdate", command.shift_date);
-                    close.Parameters.AddWithValue("shiftuser", username);
-                    close.Parameters.AddWithValue("shiftname", command.shift_name ?? string.Empty);
-                    close.Parameters.AddWithValue("endtime", Convert.ToInt32(DateTime.Now.ToString("HHmm", CultureInfo.InvariantCulture), CultureInfo.InvariantCulture));
-                    await close.ExecuteNonQueryAsync();
+                    var stillOpen = new SqlCommand("SELECT COUNT(*) FROM [dbo].[ShiftDetail] WHERE ShiftUser = @shiftuser AND ShiftName = @shiftname AND ShiftDate = @shiftdate;", connection);
+                    stillOpen.Parameters.AddWithValue("@shiftuser", username);
+                    stillOpen.Parameters.AddWithValue("@shiftname", command.shift_name ?? string.Empty);
+                    stillOpen.Parameters.AddWithValue("@shiftdate", command.shift_date);
+                    using (stillOpen)
+                    {
+                        if (Convert.ToInt32(await stillOpen.ExecuteScalarAsync(), CultureInfo.InvariantCulture) == 0)
+                        {
+                            return $"No {command.shift_name} shift of {command.shift_date} for {username} at this branch.";
+                        }
+                    }
                 }
                 return null;
+            }
 
             case "open_shift":
                 using (var open = StoredProcedure(connection, "OpenShift"))
