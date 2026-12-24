@@ -152,6 +152,7 @@
 
       <div class="toolbar">
         <input id="user-filter" type="search" placeholder="Filter users" aria-label="Filter users">
+        <select id="can-login-filter" aria-label="Can log in at"><option value="">Can log in at: any branch</option></select>
         <label class="check"><input id="logged-in-only" type="checkbox"> Logged in now</label>
         <button id="new-user" class="btn teal" type="button">New user</button>
       </div>
@@ -278,11 +279,17 @@
       (openShifts[shift.username.toLowerCase()] = openShifts[shift.username.toLowerCase()] || []).push(shift);
     });
     const loggedInOnly = $('#logged-in-only').checked;
+    const branchSelect = $('#can-login-filter');
+    const chosenBranch = branchSelect.value;
+    branchSelect.innerHTML = '<option value="">Can log in at: any branch</option>' + branches.map(branch => `<option value="${escapeHtml(branch.name)}">Can log in at: ${escapeHtml(branch.name)}</option>`).join('');
+    branchSelect.value = branches.some(branch => branch.name === chosenBranch) ? chosenBranch : '';
+    const canLoginAt = branchSelect.value;
     const rows = users.filter(user => (!query || `${user.username} ${user.real_name}`.toLowerCase().includes(query))
-      && (!loggedInOnly || (openShifts[user.username.toLowerCase()] || []).length));
+      && (!loggedInOnly || (openShifts[user.username.toLowerCase()] || []).length)
+      && (!canLoginAt || isAllowed(user, canLoginAt)));
     const hereNow = users.filter(user => (openShifts[user.username.toLowerCase()] || []).some(shift => shift.shift_date === today)).length;
     const reported = branches.filter(branch => branch.reported_at).length;
-    $('#users-status').textContent = `${users.length} user(s), ${hereNow} logged in now. ${reported} of ${branches.length} branch(es) have reported their users.`;
+    $('#users-status').textContent = `${canLoginAt || query || loggedInOnly ? `Showing ${rows.length} of ` : ''}${users.length} user(s), ${hereNow} logged in now. ${reported} of ${branches.length} branch(es) have reported their users.`;
     if (!rows.length) {
       $('#users-table').innerHTML = `<p class="empty">${users.length ? 'No users match your filter.' : 'No POS users reported yet. A branch reports its users once its POSViewer has a branch key.'}</p>`;
       return;
@@ -558,6 +565,7 @@
 
   $('#user-filter').addEventListener('input', renderUsers);
   $('#logged-in-only').addEventListener('change', renderUsers);
+  $('#can-login-filter').addEventListener('change', renderUsers);
   load();
   setInterval(() => { if (!document.querySelector('dialog[open]')) load(); }, 30000);
 </script>
