@@ -4523,6 +4523,36 @@ class PosUserManagementTests(TestCase):
 		shifts = self.client.get(f'/api/pos-users/?logged_date={old_day}').json()['shifts']
 		self.assertIn((old_day, 'BranchA', 730, 1700), [(s['shift_date'], s['branch'], s['start_time'], s['end_time']) for s in shifts])
 
+	def midnight_setup(self):
+		from zoneinfo import ZoneInfo
+		local = timezone.now().astimezone(ZoneInfo('Africa/Harare')).date()
+		old = int((local - timedelta(days=3)).strftime('%Y%m%d'))
+		today = int(local.strftime('%Y%m%d'))
+		self.report('BranchA', [
+			{'username': 'mary', 'is_active': True},
+			{'username': 'boss', 'is_active': True, 'is_admin': True},
+		], [
+			{'username': 'mary', 'shift_name': 'Day', 'shift_date': old, 'start_time': 800, 'end_time': 0, 'is_closed': False},
+			{'username': 'boss', 'shift_name': 'Day', 'shift_date': old, 'start_time': 800, 'end_time': 0, 'is_closed': False},
+			{'username': 'mary', 'shift_name': 'Night', 'shift_date': today, 'start_time': 900, 'end_time': 0, 'is_closed': False},
+		])
+		return old
+
+	def test_shifts_of_an_earlier_day_are_closed_automatically_except_admins(self):
+		old = self.midnight_setup()
+		closes = [(c['username'], c['shift_name'], c['shift_date']) for c in self.branch_commands('BranchA') if c['action'] == 'close_shift']
+		self.assertEqual(closes, [('mary', 'Day', old)])
+		self.assertEqual(self.PosUserCommand.objects.get(action='close_shift').created_by, 'Lora (midnight close)')
+
+	def test_midnight_close_is_queued_once(self):
+		self.midnight_setup()
+		self.branch_commands('BranchA')
+		command = self.PosUserCommand.objects.get(action='close_shift')
+		command.status = 'done'
+		command.save()
+		self.branch_commands('BranchA')
+		self.assertEqual(self.PosUserCommand.objects.filter(action='close_shift').count(), 1)
+
 	def test_page_is_admin_only(self):
 		self.assertEqual(self.client.get('/pos-users/').status_code, 200)
 		staff = get_user_model().objects.create_user(username='clerk', password='ClerkPass4182!')

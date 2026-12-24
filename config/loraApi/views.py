@@ -2,6 +2,7 @@ import hashlib
 import hmac
 import secrets
 import json
+import os
 import time
 import uuid
 from contextlib import nullcontext
@@ -6149,6 +6150,49 @@ def queue_pos_command(branch, action, username, payload, created_by, replaces=()
     )
 
 
+MIDNIGHT_SHIFT_CLOSER = 'Lora (midnight close)'
+SHIFT_TIME_ZONE = os.environ.get('LORA_SHIFT_TIME_ZONE', getattr(settings, 'WHATSAPP_STOCK_TIME_ZONE', 'Africa/Harare'))
+
+
+def queue_midnight_shift_closes(branch):
+    """Close every non-admin shift once its day is over (at midnight, branch time).
+
+    The till looks up the shift for today's date, so the same user simply starts a
+    new shift the next morning. Quantum's till dates a shift started after midnight,
+    but before the day's first shift, with yesterday's date: those stay open until
+    the first shift starts so a night cashier is not closed out straight away.
+    """
+    try:
+        local_now = timezone.now().astimezone(ZoneInfo(SHIFT_TIME_ZONE))
+    except (ZoneInfoNotFoundError, ValueError):
+        local_now = timezone.localtime()
+    today = int(local_now.strftime('%Y%m%d'))
+    yesterday = int((local_now.date() - timedelta(days=1)).strftime('%Y%m%d'))
+    now_hhmm = local_now.hour * 100 + local_now.minute
+    branch_shifts = BranchShift.objects.filter(branch__iexact=branch)
+    open_shifts = list(branch_shifts.filter(is_closed=False, shift_date__lt=today))
+    if not open_shifts:
+        return 0
+    admins = {name.lower() for name in BranchPosUser.objects.filter(branch__iexact=branch, is_admin=True).values_list('username', flat=True)}
+    first_start = branch_shifts.filter(start_time__gte=400).aggregate(first=Min('start_time'))['first'] or 600
+    recent = timezone.now() - timedelta(days=1)
+    queued = 0
+    for shift in open_shifts:
+        if shift.username.lower() in admins:
+            continue
+        if now_hhmm < first_start and shift.shift_date == yesterday and shift.start_time < first_start:
+            continue  # started after midnight: Quantum still counts it as yesterday's shift
+        payload = {'shift_name': shift.shift_name, 'shift_date': shift.shift_date}
+        if PosUserCommand.objects.filter(
+            branch__iexact=branch, username__iexact=shift.username, action='close_shift',
+            payload=json.dumps(payload),
+        ).filter(Q(status='pending') | Q(created_at__gte=recent)).exists():
+            continue
+        queue_pos_command(branch, 'close_shift', shift.username, payload, MIDNIGHT_SHIFT_CLOSER, replaces=('close_shift', 'open_shift'))
+        queued += 1
+    return queued
+
+
 @user_passes_test(is_admin, login_url='/login/')
 def pos_users_page(request):
     """Create Quantum POS users, choose their branches, change passwords and manage shifts."""
@@ -6384,6 +6428,7 @@ def branch_pos_user_commands(request):
     if denied:
         return denied
     expire_pos_commands()
+    queue_midnight_shift_closes(branch)
     commands = []
     for command in PosUserCommand.objects.filter(branch__iexact=branch, status='pending').order_by('created_at')[:50]:
         try:
