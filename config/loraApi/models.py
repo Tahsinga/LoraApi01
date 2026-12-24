@@ -351,3 +351,130 @@ class BranchProductRemoval(models.Model):
 		constraints = [
 			models.UniqueConstraint(fields=['branch', 'product_id'], name='uniq_branch_product_removal'),
 		]
+
+
+class ProductCaseLink(models.Model):
+	"""A parent (case) to child (unit) product link set in Lora and pushed to every branch.
+
+	Mirrors Quantum's Products columns: the child gets caseparentproductid=parent, and the
+	parent gets iscase=1 with caseqty=case_qty (units of the child in one parent case).
+	Removed links are kept with removed=True so branches can clear them on their next sync.
+	"""
+	child_product_id = models.IntegerField(unique=True)
+	child_name = models.CharField(max_length=250, blank=True, default='')
+	parent_product_id = models.IntegerField()
+	parent_name = models.CharField(max_length=250, blank=True, default='')
+	case_qty = models.PositiveIntegerField(default=0)
+	removed = models.BooleanField(default=False)
+	updated_by = models.CharField(max_length=255, blank=True, default='')
+	updated_at = models.DateTimeField(auto_now=True)
+
+	class Meta:
+		ordering = ['parent_name', 'child_name']
+		indexes = [
+			models.Index(fields=['updated_at'], name='caselink_updated_idx'),
+			models.Index(fields=['parent_product_id'], name='caselink_parent_idx'),
+		]
+
+
+class BranchCaseSetting(models.Model):
+	"""What a branch's Quantum Products table currently has for case/parent/child settings."""
+	branch = models.CharField(max_length=255)
+	product_id = models.IntegerField()
+	product_name = models.CharField(max_length=250, blank=True, default='')
+	is_case = models.IntegerField(default=0)
+	case_qty = models.IntegerField(default=0)
+	parent_product_id = models.IntegerField(default=0)
+	reported_at = models.DateTimeField(auto_now=True)
+
+	class Meta:
+		ordering = ['branch', 'product_id']
+		constraints = [
+			models.UniqueConstraint(fields=['branch', 'product_id'], name='unique_branch_case_setting'),
+		]
+
+
+class BranchCaseReport(models.Model):
+	"""When a branch last reported its case settings (even if it has none)."""
+	branch = models.CharField(max_length=255, unique=True)
+	reported_at = models.DateTimeField(auto_now=True)
+
+
+class PosUserCommand(models.Model):
+	"""A change to a Quantum POS user or shift, queued for one branch's POS to apply.
+
+	A password travels only inside a pending command and is wiped once the branch
+	reports back (or the command expires); Lora does not keep POS passwords.
+	"""
+	ACTIONS = [
+		('save_user', 'Create or update user'),
+		('deactivate_user', 'Block user'),
+		('set_password', 'Change password'),
+		('close_shift', 'Close shift'),
+		('open_shift', 'Open shift'),
+	]
+	command_id = models.CharField(max_length=64, primary_key=True)
+	branch = models.CharField(max_length=255)
+	action = models.CharField(max_length=30, choices=ACTIONS)
+	username = models.CharField(max_length=100)
+	payload = models.TextField(blank=True, default='{}')
+	status = models.CharField(max_length=20, default='pending')
+	error = models.TextField(blank=True, default='')
+	created_by = models.CharField(max_length=255, blank=True, default='')
+	created_at = models.DateTimeField(auto_now_add=True)
+	completed_at = models.DateTimeField(null=True, blank=True)
+
+	class Meta:
+		ordering = ['created_at']
+		indexes = [
+			models.Index(fields=['branch', 'status', 'created_at'], name='posusercmd_branch_status_idx'),
+		]
+
+
+class BranchPosUser(models.Model):
+	"""A user as the branch's Quantum Users table reports it (never the password)."""
+	branch = models.CharField(max_length=255)
+	username = models.CharField(max_length=100)
+	real_name = models.CharField(max_length=255, blank=True, default='')
+	is_active = models.BooleanField(default=True)
+	is_admin = models.BooleanField(default=False)
+	is_supervisor = models.BooleanField(default=False)
+	user_branch = models.CharField(max_length=255, blank=True, default='')
+	is_all_branches = models.BooleanField(default=False)
+
+	class Meta:
+		ordering = ['branch', 'username']
+		constraints = [
+			models.UniqueConstraint(fields=['branch', 'username'], name='unique_branch_pos_user'),
+		]
+
+
+class BranchShift(models.Model):
+	"""A recent shift from the branch's Quantum ShiftDetail table."""
+	branch = models.CharField(max_length=255)
+	username = models.CharField(max_length=100)
+	shift_name = models.CharField(max_length=100, blank=True, default='')
+	shift_date = models.IntegerField()
+	start_time = models.IntegerField(default=0)
+	end_time = models.IntegerField(default=0)
+	is_closed = models.BooleanField(default=False)
+
+	class Meta:
+		ordering = ['-shift_date', '-start_time']
+		indexes = [
+			models.Index(fields=['branch', 'shift_date'], name='branchshift_branch_date_idx'),
+		]
+
+
+class BranchPosReport(models.Model):
+	"""When a branch last reported its POS users and shifts."""
+	branch = models.CharField(max_length=255, unique=True)
+	reported_at = models.DateTimeField(auto_now=True)
+
+
+class BranchApiKey(models.Model):
+	"""Secret a branch's POSViewer must send to collect POS user changes. Only a SHA-256 hash is stored."""
+	branch = models.CharField(max_length=255, unique=True)
+	key_hash = models.CharField(max_length=64)
+	created_by = models.CharField(max_length=255, blank=True, default='')
+	created_at = models.DateTimeField(auto_now=True)

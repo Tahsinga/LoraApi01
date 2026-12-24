@@ -4403,3 +4403,194 @@ class DeleteAtOwnNumberingBranchTests(TestCase):
         BranchVisibility.objects.filter(branch='MVUMA').update(share_products=True)
         self.assertIn(('WEST', 4209), self.inbox())
         self.assertIn(4209, self.shared('WEST'))
+
+
+class ProductCaseLinkTests(TestCase):
+	def setUp(self):
+		from loraApi.models import BranchCaseSetting, ProductCaseLink
+		self.BranchCaseSetting = BranchCaseSetting
+		self.ProductCaseLink = ProductCaseLink
+		admin = get_user_model().objects.create_superuser(username='case-admin', password='CaseLinkPass4182!')
+		self.client.force_login(admin)
+		ProductCatalog.objects.create(branch='MAIN', product_id=10, product_name='Coke 300ml Case')
+		ProductCatalog.objects.create(branch='MAIN', product_id=11, product_name='Coke 300ml')
+		ProductCatalog.objects.create(branch='BranchA', product_id=12, product_name='Fanta 300ml')
+
+	def post(self, body):
+		return self.client.post('/api/products/case-links/', data=json.dumps(body), content_type='application/json')
+
+	def test_page_renders(self):
+		response = self.client.get('/products/case-links/')
+		self.assertEqual(response.status_code, 200)
+		self.assertContains(response, 'Parent and child products')
+
+	def test_search_finds_products_across_branches_once(self):
+		ProductCatalog.objects.create(branch='BranchB', product_id=11, product_name='Coke 300ml')
+		products = self.client.get('/api/products/case-links/?q=300ml').json()['products']
+		self.assertEqual(sorted(item['product_id'] for item in products), [10, 11, 12])
+
+	def test_set_link_is_served_to_branches_and_validated(self):
+		response = self.post({'child_product_id': 11, 'parent_product_id': 10, 'case_qty': 24})
+		self.assertEqual(response.status_code, 200)
+		link = self.ProductCaseLink.objects.get(child_product_id=11)
+		self.assertEqual((link.parent_product_id, link.case_qty, link.parent_name, link.updated_by), (10, 24, 'Coke 300ml Case', 'case-admin'))
+
+		links = self.client.get('/api/products/case-links/branch/').json()['links']
+		self.assertEqual(links[0]['child_product_id'], 11)
+		self.assertEqual(links[0]['case_qty'], 24)
+
+		self.assertEqual(self.post({'child_product_id': 11, 'parent_product_id': 11, 'case_qty': 2}).status_code, 400)
+		self.assertEqual(self.post({'child_product_id': 12, 'parent_product_id': 10, 'case_qty': 0}).status_code, 400)
+		# Loop: 10 is already the parent of 11, so 11 cannot become the parent of 10.
+		self.assertEqual(self.post({'child_product_id': 10, 'parent_product_id': 11, 'case_qty': 2}).status_code, 400)
+
+	def test_children_of_one_parent_share_the_case_quantity(self):
+		self.post({'child_product_id': 11, 'parent_product_id': 10, 'case_qty': 24})
+		response = self.post({'child_product_id': 12, 'parent_product_id': 10, 'case_qty': 12})
+		self.assertEqual(response.json()['siblings_updated'], 1)
+		self.assertEqual(self.ProductCaseLink.objects.get(child_product_id=11).case_qty, 12)
+
+	def test_branch_reports_show_applied_and_branch_only_links(self):
+		self.post({'child_product_id': 11, 'parent_product_id': 10, 'case_qty': 24})
+		report = lambda branch, products: self.client.post(
+			'/api/products/case-links/report/',
+			data=json.dumps({'branch': branch, 'products': products}),
+			content_type='application/json',
+		)
+		self.assertEqual(report('BranchA', [
+			{'product_id': 10, 'product_name': 'Coke 300ml Case', 'is_case': 1, 'case_qty': 24, 'parent_product_id': 0},
+			{'product_id': 11, 'product_name': 'Coke 300ml', 'is_case': 0, 'case_qty': 0, 'parent_product_id': 10},
+			{'product_id': 20, 'product_name': 'Sugar 2kg Bale', 'is_case': 1, 'case_qty': 10, 'parent_product_id': 0},
+			{'product_id': 21, 'product_name': 'Sugar 2kg', 'is_case': 0, 'case_qty': 0, 'parent_product_id': 20},
+		]).status_code, 200)
+		report('BranchB', [])
+
+		data = self.client.get('/api/products/case-links/').json()
+		links = {item['child_product_id']: item for item in data['links']}
+		self.assertEqual(links[11]['source'], 'lora')
+		self.assertEqual(links[11]['branches']['BranchA']['state'], 'applied')
+		self.assertEqual(links[11]['branches']['BranchB']['state'], 'missing')
+		self.assertEqual(links[21]['source'], 'branch')
+		self.assertEqual((links[21]['parent_product_id'], links[21]['case_qty'], links[21]['parent_name']), (20, 10, 'Sugar 2kg Bale'))
+
+		# A new report replaces the old one for that branch.
+		report('BranchA', [])
+		self.assertEqual(self.BranchCaseSetting.objects.filter(branch='BranchA').count(), 0)
+
+	def test_remove_is_sent_to_branches(self):
+		self.post({'child_product_id': 11, 'parent_product_id': 10, 'case_qty': 24})
+		self.assertEqual(self.post({'action': 'remove', 'child_product_id': 11}).status_code, 200)
+		links = self.client.get('/api/products/case-links/branch/').json()['links']
+		self.assertTrue(links[0]['removed'])
+		self.assertEqual(self.client.get('/api/products/case-links/').json()['links'], [])
+
+
+class PosUserManagementTests(TestCase):
+	def setUp(self):
+		from loraApi.models import BranchPosUser, PosUserCommand
+		self.BranchPosUser = BranchPosUser
+		self.PosUserCommand = PosUserCommand
+		self.admin = get_user_model().objects.create_superuser(username='pos-admin', password='PosUsersPass4182!')
+		self.client.force_login(self.admin)
+		self.keys = {}
+		for branch in ['BranchA', 'BranchB']:
+			BranchHeartbeat.objects.create(branch=branch, last_seen=timezone.now())
+			self.keys[branch] = self.client.post('/api/branches/key/', data=json.dumps({'branch': branch}), content_type='application/json').json()['key']
+		self.report('BranchA', [{'username': 'mary', 'real_name': 'Mary M', 'is_active': True, 'is_supervisor': True}], [
+			{'username': 'mary', 'shift_name': 'Day', 'shift_date': int(timezone.localdate().strftime('%Y%m%d')), 'start_time': 800, 'end_time': 0, 'is_closed': False},
+		])
+		self.report('BranchB', [], [])
+
+	def report(self, branch, users, shifts):
+		return self.client.post('/api/pos-users/branch/report/', data=json.dumps({'branch': branch, 'users': users, 'shifts': shifts}), content_type='application/json', HTTP_X_LORA_BRANCH_KEY=self.keys[branch])
+
+	def post(self, body):
+		return self.client.post('/api/pos-users/', data=json.dumps(body), content_type='application/json')
+
+	def branch_commands(self, branch):
+		return self.client.get(f'/api/pos-users/branch/?branch={branch}', HTTP_X_LORA_BRANCH_KEY=self.keys[branch]).json()['commands']
+
+	def test_page_is_admin_only(self):
+		self.assertEqual(self.client.get('/pos-users/').status_code, 200)
+		staff = get_user_model().objects.create_user(username='clerk', password='ClerkPass4182!')
+		self.client.force_login(staff)
+		self.assertEqual(self.client.get('/pos-users/').status_code, 302)
+		self.assertEqual(self.client.get('/api/pos-users/').status_code, 302)
+
+	def test_listing_shows_users_access_and_shifts(self):
+		data = self.client.get('/api/pos-users/').json()
+		self.assertEqual([branch['name'] for branch in data['branches']], ['BranchA', 'BranchB'])
+		mary = data['users'][0]
+		self.assertEqual((mary['username'], mary['is_supervisor']), ('mary', True))
+		self.assertEqual(mary['branches']['BranchA']['state'], 'active')
+		self.assertNotIn('BranchB', mary['branches'])
+		self.assertEqual(data['shifts'][0]['shift_name'], 'Day')
+
+	def test_adding_a_branch_needs_a_password_and_password_is_wiped_after(self):
+		response = self.post({'action': 'save_user', 'username': 'mary', 'real_name': 'Mary M', 'is_supervisor': True, 'branches': ['BranchA', 'BranchB']})
+		self.assertEqual(response.status_code, 400)
+		self.assertEqual(response.json()['needs_password'], ['BranchB'])
+
+		response = self.post({'action': 'save_user', 'username': 'mary', 'real_name': 'Mary M', 'is_supervisor': True, 'branches': ['BranchA', 'BranchB'], 'password': 'secret1'})
+		self.assertEqual(response.status_code, 200)
+		commands = self.branch_commands('BranchB')
+		self.assertEqual((commands[0]['action'], commands[0]['password'], commands[0]['is_supervisor']), ('save_user', 'secret1', True))
+
+		listing = self.client.get('/api/pos-users/').json()
+		self.assertEqual(listing['users'][0]['branches']['BranchB']['pending'], 'allow')
+		self.assertNotIn('secret1', json.dumps(listing))
+
+		self.client.post('/api/pos-users/branch/complete/', data=json.dumps({'branch': 'BranchB', 'id': commands[0]['id'], 'success': True}), content_type='application/json', HTTP_X_LORA_BRANCH_KEY=self.keys['BranchB'])
+		command = self.PosUserCommand.objects.get(command_id=commands[0]['id'])
+		self.assertEqual(command.status, 'completed')
+		self.assertNotIn('secret1', command.payload)
+		self.assertEqual(self.branch_commands('BranchB'), [])
+
+	def test_unticking_a_branch_blocks_the_user_there(self):
+		response = self.post({'action': 'save_user', 'username': 'mary', 'real_name': 'Mary M', 'branches': []})
+		self.assertEqual(response.json()['blocked'], ['BranchA'])
+		self.assertEqual(self.branch_commands('BranchA')[0]['action'], 'deactivate_user')
+		# Ticking it again replaces the pending block instead of sending both.
+		self.post({'action': 'save_user', 'username': 'mary', 'real_name': 'Mary M', 'branches': ['BranchA']})
+		self.assertEqual([command['action'] for command in self.branch_commands('BranchA')], ['save_user'])
+
+	def test_password_change_and_shift_commands(self):
+		self.assertEqual(self.post({'action': 'set_password', 'username': 'mary', 'password': 'abc', 'branches': ['BranchA']}).status_code, 400)
+		self.assertEqual(self.post({'action': 'set_password', 'username': 'mary', 'password': 'abcd', 'branches': ['BranchA']}).status_code, 200)
+		today = int(timezone.localdate().strftime('%Y%m%d'))
+		self.assertEqual(self.post({'action': 'close_shift', 'username': 'mary', 'branch': 'BranchA', 'shift_name': 'Day', 'shift_date': today}).status_code, 200)
+		self.assertEqual(self.post({'action': 'close_shift', 'username': 'mary', 'branch': 'Nowhere', 'shift_name': 'Day', 'shift_date': today}).status_code, 400)
+		actions = {command['action']: command for command in self.branch_commands('BranchA')}
+		self.assertEqual(actions['set_password']['password'], 'abcd')
+		self.assertEqual((actions['close_shift']['shift_name'], actions['close_shift']['shift_date']), ('Day', today))
+
+	def test_cancel_wipes_password(self):
+		self.post({'action': 'set_password', 'username': 'mary', 'password': 'abcd', 'branches': ['BranchA']})
+		command_id = self.branch_commands('BranchA')[0]['id']
+		self.assertEqual(self.post({'action': 'cancel', 'command_id': command_id}).status_code, 200)
+		command = self.PosUserCommand.objects.get(command_id=command_id)
+		self.assertEqual(command.status, 'cancelled')
+		self.assertNotIn('abcd', command.payload)
+
+	def test_branch_endpoints_need_that_branchs_key(self):
+		from loraApi.models import BranchApiKey
+		self.post({'action': 'set_password', 'username': 'mary', 'password': 'abcd', 'branches': ['BranchA']})
+		url = '/api/pos-users/branch/?branch=BranchA'
+		self.assertEqual(self.client.get(url).status_code, 403)
+		self.assertEqual(self.client.get(url, HTTP_X_LORA_BRANCH_KEY='wrong').status_code, 403)
+		# Another branch's key does not open this branch's commands.
+		self.assertEqual(self.client.get(url, HTTP_X_LORA_BRANCH_KEY=self.keys['BranchB']).status_code, 403)
+		self.assertEqual(self.client.get(url, HTTP_X_LORA_BRANCH_KEY=self.keys['BranchA']).status_code, 200)
+		# Only a hash is stored.
+		self.assertNotEqual(BranchApiKey.objects.get(branch='BranchA').key_hash, self.keys['BranchA'])
+		# Replacing the key stops the old one working.
+		new_key = self.client.post('/api/branches/key/', data=json.dumps({'branch': 'BranchA'}), content_type='application/json').json()['key']
+		self.assertEqual(self.client.get(url, HTTP_X_LORA_BRANCH_KEY=self.keys['BranchA']).status_code, 403)
+		self.assertEqual(self.client.get(url, HTTP_X_LORA_BRANCH_KEY=new_key).status_code, 200)
+		report = self.client.post('/api/pos-users/branch/report/', data=json.dumps({'branch': 'BranchA', 'users': [], 'shifts': []}), content_type='application/json')
+		self.assertEqual(report.status_code, 403)
+
+	def test_only_superusers_create_keys(self):
+		self.client.force_login(get_user_model().objects.create_user(username='clerk2', password='ClerkPass4182!'))
+		response = self.client.post('/api/branches/key/', data=json.dumps({'branch': 'BranchA'}), content_type='application/json')
+		self.assertEqual(response.status_code, 302)

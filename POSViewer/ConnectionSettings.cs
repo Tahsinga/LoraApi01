@@ -19,6 +19,8 @@ public sealed class ConnectionSettings
     public string BranchName { get; set; } = "";
     public string ApiBaseUrl { get; set; } = DefaultApiBaseUrl;
     public string PrinterName { get; set; } = "";
+    // Per-branch secret from the Lora Settings page; stored encrypted for this Windows user.
+    public string BranchKey { get; set; } = "";
     public static string ProfileName { get; private set; } = "default";
 
     public static void ConfigureProfile(string[] args)
@@ -115,7 +117,8 @@ public sealed class ConnectionSettings
             ApiBaseUrl = string.IsNullOrWhiteSpace(settings.ApiBaseUrl)
                 ? DefaultApiBaseUrl
                 : NormalizeApiBaseUrl(settings.ApiBaseUrl),
-            PrinterName = settings.PrinterName?.Trim() ?? string.Empty
+            PrinterName = settings.PrinterName?.Trim() ?? string.Empty,
+            BranchKey = string.IsNullOrWhiteSpace(settings.BranchKey) ? string.Empty : Encrypt(settings.BranchKey.Trim())
         };
 
         var json = JsonSerializer.Serialize(payload, new JsonSerializerOptions { WriteIndented = true });
@@ -158,6 +161,14 @@ public sealed class ConnectionSettings
             }
 
             settings.BranchName = settings.BranchName?.Trim() ?? string.Empty;
+            try
+            {
+                settings.BranchKey = Decrypt(settings.BranchKey ?? string.Empty);
+            }
+            catch
+            {
+                settings.BranchKey = string.Empty;
+            }
 
             return settings;
         }

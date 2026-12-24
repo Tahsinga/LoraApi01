@@ -1,0 +1,479 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Lora | POS users and shifts</title>
+  <style>
+    :root { --ink:#182326; --muted:#6d7b7d; --line:#dbe3df; --paper:#f5f7f4; --white:#fff; --teal:#087f78; --teal-dark:#075d5a; --coral:#d95f4d; --amber:#9a6412; }
+    * { box-sizing:border-box; }
+    body { margin:0; color:var(--ink); background:var(--paper); font-family:Georgia,'Times New Roman',serif; }
+    .shell { min-height:100vh; background:radial-gradient(circle at 90% 0,#dceee7 0,transparent 34%),linear-gradient(135deg,#f8faf7 0,#edf3ef 100%); }
+    header, main { max-width:1280px; margin:auto; padding-left:28px; padding-right:28px; }
+    header { display:flex; justify-content:space-between; align-items:end; gap:24px; padding-top:40px; padding-bottom:22px; }
+    .eyebrow { margin:0 0 8px; color:var(--teal); font:700 12px/1.2 Arial,sans-serif; text-transform:uppercase; }
+    h1 { margin:0; font-size:42px; line-height:1; font-weight:500; }
+    h2 { margin:0 0 6px; font-size:22px; font-weight:500; }
+    .nav { display:flex; align-items:center; gap:16px; flex-wrap:wrap; justify-content:flex-end; }
+    .nav a, .logout-button { color:var(--teal-dark); font:700 12px Arial,sans-serif; text-decoration:none; text-transform:uppercase; }
+    .nav a:hover, .logout-button:hover { color:var(--coral); }
+    .nav a[aria-current] { color:var(--ink); }
+    .logout-form { display:inline; margin:0; }
+    .logout-button { padding:0; background:none; border:0; cursor:pointer; }
+    main { padding-bottom:48px; }
+    section { margin-bottom:36px; }
+    .tabs { display:flex; gap:4px; margin-bottom:22px; border-bottom:1px solid var(--line); }
+    .tab { padding:10px 16px; color:var(--muted); background:none; border:0; border-bottom:3px solid transparent; cursor:pointer; font:700 12px Arial,sans-serif; text-transform:uppercase; }
+    .tab[aria-selected=true] { color:var(--teal-dark); border-bottom-color:var(--teal); }
+    .sub { margin:0 0 16px; color:var(--muted); font:14px/1.5 Arial,sans-serif; max-width:820px; }
+    .card { padding:20px; margin-bottom:18px; background:var(--white); border:1px solid var(--line); border-radius:5px; }
+    .grid { display:grid; grid-template-columns:repeat(3, 1fr); gap:16px; }
+    label.field { display:block; color:#435153; font:700 11px Arial,sans-serif; text-transform:uppercase; }
+    .hint { display:block; margin-top:4px; color:var(--muted); font:400 12px Arial,sans-serif; text-transform:none; }
+    input[type=text], input[type=password], input[type=search], input[type=date], select { width:100%; height:42px; margin-top:6px; padding:8px 11px; color:var(--ink); background:#fbfcfa; border:1px solid #cbd7d2; border-radius:3px; font:15px Georgia,serif; }
+    input:focus, select:focus { border-color:var(--teal); outline:2px solid #d9efeb; }
+    input[readonly] { color:var(--muted); background:#eef2ef; }
+    .checks { display:flex; flex-wrap:wrap; gap:8px 18px; margin-top:10px; }
+    .check { display:inline-flex; align-items:center; gap:7px; font:14px Arial,sans-serif; cursor:pointer; }
+    .check input { width:17px; height:17px; accent-color:var(--teal); cursor:pointer; }
+    .btn { height:40px; padding:0 16px; color:#fff; background:var(--teal); border:0; border-radius:3px; cursor:pointer; font:700 12px Arial,sans-serif; text-transform:uppercase; white-space:nowrap; }
+    .btn:hover { background:var(--teal-dark); }
+    .btn:disabled { background:#9fb5b1; cursor:default; }
+    .btn.small { height:28px; padding:0 9px; font-size:10px; }
+    .btn.ghost { color:var(--teal-dark); background:none; border:1px solid #b9cdc7; }
+    .btn.ghost:hover { background:#eef6f3; }
+    .btn.danger { color:var(--coral); background:none; border:1px solid #efc6bf; }
+    .btn.danger:hover { background:#fbefec; }
+    .row-actions { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-top:18px; }
+    .note { min-height:20px; margin:10px 0 0; color:var(--muted); font:13px Arial,sans-serif; }
+    .note.error { color:var(--coral); }
+    .note.ok { color:#17633f; }
+    .toolbar { display:flex; gap:12px; align-items:end; flex-wrap:wrap; margin-bottom:12px; }
+    .toolbar input[type=search] { flex:1; min-width:220px; margin:0; }
+    .toolbar select, .toolbar input[type=date] { width:auto; min-width:150px; margin:0; }
+    .toolbar .check { margin-bottom:10px; }
+    .status { color:var(--muted); font:13px Arial,sans-serif; }
+    .table-wrap { overflow:auto; background:var(--white); border:1px solid var(--line); border-radius:5px; }
+    table { width:100%; border-collapse:collapse; }
+    th { padding:11px 12px; color:var(--muted); border-bottom:1px solid var(--line); text-align:left; font:700 10px Arial,sans-serif; text-transform:uppercase; white-space:nowrap; }
+    th.branch-col { text-align:center; min-width:84px; }
+    td { padding:10px 12px; border-bottom:1px solid var(--line); font:14px Arial,sans-serif; vertical-align:middle; }
+    td.branch-cell { text-align:center; }
+    tr:last-child td { border-bottom:0; }
+    .name { font:15px Georgia,serif; }
+    .muted { color:var(--muted); font-size:12px; }
+    .pill { display:inline-block; padding:3px 7px; border-radius:4px; font:700 10px Arial,sans-serif; text-transform:uppercase; white-space:nowrap; }
+    .pill.admin { background:#e3f0ef; color:var(--teal-dark); }
+    .pill.sup { background:#f6ecdc; color:var(--amber); }
+    .pill.open { background:#e3f3e9; color:#17633f; }
+    .pill.closed { background:#eef2ef; color:#53605e; }
+    .pill.pending { background:#fbe9d4; color:#8a4d07; }
+    .pill.completed { background:#e3f3e9; color:#17633f; }
+    .pill.failed { background:#f8e3df; color:#a23c2c; }
+    .pill.cancelled { background:#eef2ef; color:#53605e; }
+    .pill.online { background:#e3f3e9; color:#17633f; }
+    .pill.offline { background:#eef2ef; color:#53605e; }
+    .access { display:inline-flex; flex-direction:column; align-items:center; gap:2px; cursor:pointer; }
+    .access input { width:18px; height:18px; accent-color:var(--teal); cursor:pointer; }
+    .access small { color:var(--muted); font:10px Arial,sans-serif; }
+    .access small.wait { color:#8a4d07; font-weight:700; }
+    .empty { padding:22px; color:var(--muted); font:14px Arial,sans-serif; }
+    [hidden] { display:none !important; }
+    dialog { width:min(440px, 92vw); padding:22px; border:1px solid var(--line); border-radius:6px; box-shadow:0 20px 60px rgba(24,35,38,.25); }
+    dialog::backdrop { background:rgba(24,35,38,.35); }
+    dialog h3 { margin:0 0 6px; font-weight:500; font-size:20px; }
+    @media (max-width:900px) { .grid { grid-template-columns:1fr; } }
+    @media (max-width:700px) {
+      header { display:block; padding:26px 16px 22px; }
+      .nav { justify-content:flex-start; margin-top:18px; }
+      h1 { font-size:34px; }
+      main { padding:0 14px 32px; }
+    }
+  </style>
+</head>
+<body>
+<div class="shell">
+  <header>
+    <div><p class="eyebrow">Lora operations</p><h1>POS users and shifts</h1></div>
+    <nav class="nav"><a href="/stock/">Main stock</a><a href="/products/case-links/">Parent / child</a><a href="/pos-users/" aria-current="page">POS users</a><a href="/stock/settings/">Settings</a><a href="/users/">Lora accounts</a><form method="post" action="/logout/" class="logout-form">{% csrf_token %}<button type="submit" class="logout-button">Sign out</button></form></nav>
+  </header>
+  <main>
+    <div class="tabs" role="tablist">
+      <button class="tab" role="tab" aria-selected="true" data-tab="users">Users</button>
+      <button class="tab" role="tab" aria-selected="false" data-tab="shifts">Shifts</button>
+      <button class="tab" role="tab" aria-selected="false" data-tab="log">Changes</button>
+    </div>
+
+    <section id="tab-users">
+      <p class="sub">These are the users of the Quantum POS at each branch. Tick a branch to let a user log in there; untick to block them there. Each branch's POS applies the change on its next sync (within a minute when online). Passwords go to the branch once and are not kept in Lora.</p>
+
+      <div id="editor" class="card" hidden>
+        <h2 id="editor-title">New POS user</h2>
+        <div class="grid">
+          <div><label class="field" for="ed-username">Username</label><input id="ed-username" type="text" autocomplete="off" maxlength="100"></div>
+          <div><label class="field" for="ed-realname">Full name</label><input id="ed-realname" type="text" autocomplete="off" maxlength="255"></div>
+          <div><label class="field" for="ed-password">Password<span id="ed-password-hint" class="hint">Required for a new user</span></label><input id="ed-password" type="password" autocomplete="new-password"></div>
+        </div>
+        <div class="checks">
+          <label class="check"><input id="ed-admin" type="checkbox"> Admin</label>
+          <label class="check"><input id="ed-sup" type="checkbox"> Supervisor</label>
+        </div>
+        <p class="field" style="margin:18px 0 0;">Can log in at</p>
+        <div id="ed-branches" class="checks"></div>
+        <div class="row-actions">
+          <button id="ed-save" class="btn" type="button">Save user</button>
+          <button id="ed-cancel" class="btn ghost" type="button">Cancel</button>
+        </div>
+        <p id="ed-note" class="note" role="status"></p>
+      </div>
+
+      <div class="toolbar">
+        <input id="user-filter" type="search" placeholder="Filter users" aria-label="Filter users">
+        <button id="new-user" class="btn" type="button">New user</button>
+      </div>
+      <p id="users-status" class="status" role="status">Loading...</p>
+      <div id="users-table" class="table-wrap"><p class="empty">Loading...</p></div>
+    </section>
+
+    <section id="tab-shifts" hidden>
+      <p class="sub">Shifts from the last 7 days, as each branch's POS reports them. Close a shift a cashier left open, or reopen one closed by mistake.</p>
+      <div class="toolbar">
+        <div><label class="field" for="shift-branch">Branch</label><select id="shift-branch"><option value="">All branches</option></select></div>
+        <div><label class="field" for="shift-date">Date</label><input id="shift-date" type="date"></div>
+        <label class="check"><input id="shift-open-only" type="checkbox" checked> Open shifts only</label>
+        <span id="shifts-status" class="status" role="status"></span>
+      </div>
+      <div id="shifts-table" class="table-wrap"><p class="empty">Loading...</p></div>
+    </section>
+
+    <section id="tab-log" hidden>
+      <p class="sub">The last 100 changes sent to branches. A change waits until that branch's POS is online.</p>
+      <div id="log-table" class="table-wrap"><p class="empty">Loading...</p></div>
+    </section>
+  </main>
+</div>
+
+<dialog id="password-dialog">
+  <h3 id="pw-title">Change password</h3>
+  <p id="pw-sub" class="sub" style="margin-bottom:8px;"></p>
+  <label class="field" for="pw-new">New password</label><input id="pw-new" type="password" autocomplete="new-password">
+  <label class="field" for="pw-confirm" style="margin-top:12px;">Confirm password</label><input id="pw-confirm" type="password" autocomplete="new-password">
+  <div id="pw-branches-wrap"><p class="field" style="margin:14px 0 0;">Branches</p><div id="pw-branches" class="checks"></div></div>
+  <div class="row-actions">
+    <button id="pw-save" class="btn" type="button">Save password</button>
+    <button id="pw-cancel" class="btn ghost" type="button">Cancel</button>
+  </div>
+  <p id="pw-note" class="note" role="status"></p>
+</dialog>
+
+<script>
+  const csrfToken = document.querySelector('[name=csrfmiddlewaretoken]').value;
+  let branches = [];
+  let users = [];
+  let shifts = [];
+  let commands = [];
+  let editing = null;
+
+  const $ = selector => document.querySelector(selector);
+  function escapeHtml(value) {
+    return String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
+  }
+  function setNote(element, message, kind = '') { element.textContent = message; element.className = `note ${kind}`; }
+  function ymd(date) { return Number(`${date.getFullYear()}${String(date.getMonth() + 1).padStart(2, '0')}${String(date.getDate()).padStart(2, '0')}`); }
+  function formatDate(value) { const s = String(value); return s.length === 8 ? `${s.slice(0, 4)}-${s.slice(4, 6)}-${s.slice(6)}` : s; }
+  function formatTime(value) { if (!value) return '—'; const s = String(value).padStart(4, '0'); return `${s.slice(0, 2)}:${s.slice(2)}`; }
+  function formatStamp(value) { return value ? new Date(value).toLocaleString() : ''; }
+
+  async function post(body) {
+    const response = await fetch('/api/pos-users/', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-CSRFToken': csrfToken },
+      body: JSON.stringify(body),
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) { const error = new Error(data.message || 'Save failed.'); error.data = data; throw error; }
+    return data;
+  }
+
+  // ---------- Tabs ----------
+  document.querySelectorAll('.tab').forEach(tab => tab.addEventListener('click', () => {
+    document.querySelectorAll('.tab').forEach(item => item.setAttribute('aria-selected', String(item === tab)));
+    ['users', 'shifts', 'log'].forEach(name => { $(`#tab-${name}`).hidden = name !== tab.dataset.tab; });
+  }));
+
+  // ---------- Users ----------
+  function isAllowed(user, branch) {
+    const state = user.branches[branch];
+    if (!state) return false;
+    if (state.pending) return state.pending === 'allow';
+    return state.state === 'active';
+  }
+
+  function accessCell(user, branch) {
+    const state = user.branches[branch];
+    const ticked = isAllowed(user, branch);
+    let label = '';
+    if (state?.pending) label = `<small class="wait">${state.pending === 'allow' ? 'adding…' : 'blocking…'}</small>`;
+    else if (state?.state === 'blocked') label = '<small>blocked</small>';
+    else if (state?.is_all_branches) label = '<small>all branches</small>';
+    return `<label class="access" title="${escapeHtml(user.username)} at ${escapeHtml(branch)}"><input type="checkbox" data-user="${escapeHtml(user.username)}" data-branch="${escapeHtml(branch)}" ${ticked ? 'checked' : ''}>${label}</label>`;
+  }
+
+  function renderUsers() {
+    const query = $('#user-filter').value.trim().toLowerCase();
+    const rows = users.filter(user => !query || `${user.username} ${user.real_name}`.toLowerCase().includes(query));
+    const reported = branches.filter(branch => branch.reported_at).length;
+    $('#users-status').textContent = `${users.length} user(s). ${reported} of ${branches.length} branch(es) have reported their users.`;
+    if (!rows.length) {
+      $('#users-table').innerHTML = `<p class="empty">${users.length ? 'No users match your filter.' : 'No POS users reported yet. Branches report them once their POSViewer is updated.'}</p>`;
+      return;
+    }
+    $('#users-table').innerHTML = `<table><thead><tr><th>User</th><th>Role</th>${branches.map(branch => `<th class="branch-col" title="${branch.reported_at ? 'Reported ' + escapeHtml(formatStamp(branch.reported_at)) : 'Not reported yet'}">${escapeHtml(branch.name)}<br><span class="pill ${branch.online ? 'online' : 'offline'}">${branch.online ? 'online' : 'offline'}</span>${branch.has_key ? '' : '<br><a class="pill failed" href="/stock/settings/" title="This branch cannot collect user changes until it has a key">no key</a>'}</th>`).join('')}<th></th></tr></thead><tbody>${rows.map(user => `
+      <tr>
+        <td><div class="name">${escapeHtml(user.username)}</div><div class="muted">${escapeHtml(user.real_name)}</div></td>
+        <td>${user.is_admin ? '<span class="pill admin">Admin</span> ' : ''}${user.is_supervisor ? '<span class="pill sup">Supervisor</span>' : ''}${!user.is_admin && !user.is_supervisor ? '<span class="muted">Cashier</span>' : ''}</td>
+        ${branches.map(branch => `<td class="branch-cell">${accessCell(user, branch.name)}</td>`).join('')}
+        <td><div style="display:flex; gap:6px;"><button class="btn small ghost" data-edit="${escapeHtml(user.username)}">Edit</button><button class="btn small ghost" data-password="${escapeHtml(user.username)}">Password</button></div></td>
+      </tr>`).join('')}</tbody></table>`;
+  }
+
+  function findUser(username) { return users.find(user => user.username.toLowerCase() === username.toLowerCase()); }
+
+  async function saveUser(username, details, allowedBranches, password) {
+    return post({ action: 'save_user', username, ...details, branches: allowedBranches, password: password || undefined });
+  }
+
+  $('#users-table').addEventListener('change', async event => {
+    const box = event.target.closest('input[data-branch]');
+    if (!box) return;
+    const user = findUser(box.dataset.user);
+    const branch = box.dataset.branch;
+    const allowed = branches.map(item => item.name).filter(name => name === branch ? box.checked : isAllowed(user, name));
+    const details = { real_name: user.real_name, is_admin: user.is_admin, is_supervisor: user.is_supervisor };
+    box.disabled = true;
+    try {
+      await saveUser(user.username, details, allowed);
+      $('#users-status').textContent = `${user.username} will be ${box.checked ? 'allowed at' : 'blocked at'} ${branch} on its next sync.`;
+      await load();
+    } catch (error) {
+      if (error.data?.needs_password) {
+        box.checked = false;
+        box.disabled = false;
+        openPasswordDialog(user.username, {
+          title: `Add ${user.username} to ${branch}`,
+          sub: `${user.username} does not exist at ${error.data.needs_password.join(', ')} yet. Choose the password they will use there.`,
+          onSave: async password => { await saveUser(user.username, details, allowed, password); },
+        });
+        return;
+      }
+      box.checked = !box.checked;
+      box.disabled = false;
+      $('#users-status').textContent = error.message;
+    }
+  });
+
+  function openEditor(user) {
+    editing = user || null;
+    $('#editor').hidden = false;
+    $('#editor-title').textContent = user ? `Edit ${user.username}` : 'New POS user';
+    $('#ed-username').value = user ? user.username : '';
+    $('#ed-username').readOnly = Boolean(user);
+    $('#ed-realname').value = user ? user.real_name : '';
+    $('#ed-password').value = '';
+    $('#ed-password-hint').textContent = user ? 'Leave empty to keep the password (needed only for new branches)' : 'Required for a new user';
+    $('#ed-admin').checked = Boolean(user?.is_admin);
+    $('#ed-sup').checked = Boolean(user?.is_supervisor);
+    $('#ed-branches').innerHTML = branches.map(branch => `<label class="check"><input type="checkbox" value="${escapeHtml(branch.name)}" ${user && isAllowed(user, branch.name) ? 'checked' : ''}> ${escapeHtml(branch.name)}</label>`).join('') || '<span class="muted">No branches yet.</span>';
+    setNote($('#ed-note'), '');
+    (user ? $('#ed-realname') : $('#ed-username')).focus();
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+
+  $('#new-user').addEventListener('click', () => openEditor(null));
+  $('#ed-cancel').addEventListener('click', () => { $('#editor').hidden = true; editing = null; });
+  $('#ed-save').addEventListener('click', async () => {
+    const username = $('#ed-username').value.trim();
+    const password = $('#ed-password').value;
+    const allowed = [...$('#ed-branches').querySelectorAll('input:checked')].map(input => input.value);
+    if (!username) return setNote($('#ed-note'), 'Enter a username.', 'error');
+    if (!editing && findUser(username)) return setNote($('#ed-note'), `${username} already exists. Use Edit on their row.`, 'error');
+    if (!editing && !password) return setNote($('#ed-note'), 'Enter a password for the new user.', 'error');
+    if (!allowed.length && !editing) return setNote($('#ed-note'), 'Tick at least one branch.', 'error');
+    $('#ed-save').disabled = true;
+    try {
+      const data = await saveUser(username, {
+        real_name: $('#ed-realname').value.trim(), is_admin: $('#ed-admin').checked, is_supervisor: $('#ed-sup').checked,
+      }, allowed, password);
+      const blocked = data.blocked?.length ? ` Blocked at ${data.blocked.join(', ')}.` : '';
+      setNote($('#ed-note'), `Saved. Sent to ${data.allowed.join(', ') || 'no branches'}.${blocked}`, 'ok');
+      $('#ed-password').value = '';
+      await load();
+      editing = findUser(username) || editing;
+    } catch (error) {
+      setNote($('#ed-note'), error.message, 'error');
+    } finally {
+      $('#ed-save').disabled = false;
+    }
+  });
+
+  $('#users-table').addEventListener('click', event => {
+    const edit = event.target.closest('button[data-edit]');
+    if (edit) return openEditor(findUser(edit.dataset.edit));
+    const pw = event.target.closest('button[data-password]');
+    if (pw) {
+      const user = findUser(pw.dataset.password);
+      openPasswordDialog(user.username, {
+        title: `Change password for ${user.username}`,
+        sub: 'The new password is sent to the ticked branches.',
+        branches: branches.map(branch => branch.name).filter(name => user.branches[name] && user.branches[name].state !== 'absent'),
+        onSave: async (password, chosen) => { await post({ action: 'set_password', username: user.username, password, branches: chosen }); },
+      });
+    }
+  });
+
+  // ---------- Password dialog ----------
+  let passwordHandler = null;
+  function openPasswordDialog(username, { title, sub, branches: branchList, onSave }) {
+    $('#pw-title').textContent = title;
+    $('#pw-sub').textContent = sub;
+    $('#pw-new').value = '';
+    $('#pw-confirm').value = '';
+    $('#pw-branches-wrap').hidden = !branchList;
+    $('#pw-branches').innerHTML = (branchList || []).map(name => `<label class="check"><input type="checkbox" value="${escapeHtml(name)}" checked> ${escapeHtml(name)}</label>`).join('') || '<span class="muted">This user is not in any branch yet.</span>';
+    setNote($('#pw-note'), '');
+    passwordHandler = { onSave, hasBranches: Boolean(branchList) };
+    $('#password-dialog').showModal();
+    $('#pw-new').focus();
+  }
+  $('#pw-cancel').addEventListener('click', () => $('#password-dialog').close());
+  $('#pw-save').addEventListener('click', async () => {
+    const password = $('#pw-new').value;
+    if (password.length < 4) return setNote($('#pw-note'), 'Use at least 4 characters.', 'error');
+    if (password !== $('#pw-confirm').value) return setNote($('#pw-note'), 'The two passwords do not match.', 'error');
+    const chosen = [...$('#pw-branches').querySelectorAll('input:checked')].map(input => input.value);
+    if (passwordHandler.hasBranches && !chosen.length) return setNote($('#pw-note'), 'Tick at least one branch.', 'error');
+    $('#pw-save').disabled = true;
+    try {
+      await passwordHandler.onSave(password, chosen);
+      $('#password-dialog').close();
+      $('#users-status').textContent = 'Saved. Branches apply it on their next sync.';
+      await load();
+    } catch (error) {
+      setNote($('#pw-note'), error.message, 'error');
+    } finally {
+      $('#pw-save').disabled = false;
+    }
+  });
+
+  // ---------- Shifts ----------
+  function pendingShiftCommand(shift) {
+    return commands.find(command => command.status === 'pending'
+      && ['close_shift', 'open_shift'].includes(command.action)
+      && command.branch.toLowerCase() === shift.branch.toLowerCase()
+      && command.username.toLowerCase() === shift.username.toLowerCase()
+      && command.details.shift_name === shift.shift_name
+      && Number(command.details.shift_date) === Number(shift.shift_date));
+  }
+
+  function renderShifts() {
+    const branch = $('#shift-branch').value;
+    const date = $('#shift-date').value ? Number($('#shift-date').value.replaceAll('-', '')) : null;
+    const openOnly = $('#shift-open-only').checked;
+    const rows = shifts.filter(shift => (!branch || shift.branch === branch) && (!date || shift.shift_date === date) && (!openOnly || !shift.is_closed));
+    const openCount = shifts.filter(shift => !shift.is_closed).length;
+    $('#shifts-status').textContent = `${openCount} open shift(s) across all branches.`;
+    if (!rows.length) {
+      $('#shifts-table').innerHTML = `<p class="empty">${shifts.length ? 'No shifts match these filters.' : 'No shifts reported yet.'}</p>`;
+      return;
+    }
+    $('#shifts-table').innerHTML = `<table><thead><tr><th>Branch</th><th>User</th><th>Shift</th><th>Date</th><th>Start</th><th>End</th><th>Status</th><th></th></tr></thead><tbody>${rows.map(shift => {
+      const pending = pendingShiftCommand(shift);
+      const key = escapeHtml(JSON.stringify({ branch: shift.branch, username: shift.username, shift_name: shift.shift_name, shift_date: shift.shift_date }));
+      const action = pending
+        ? `<span class="pill pending">${pending.action === 'close_shift' ? 'Closing…' : 'Reopening…'}</span>`
+        : shift.is_closed
+          ? `<button class="btn small ghost" data-shift="${key}" data-action="open_shift">Reopen</button>`
+          : `<button class="btn small danger" data-shift="${key}" data-action="close_shift">Close shift</button>`;
+      return `<tr>
+        <td>${escapeHtml(shift.branch)}</td>
+        <td class="name">${escapeHtml(shift.username)}</td>
+        <td>${escapeHtml(shift.shift_name)}</td>
+        <td>${formatDate(shift.shift_date)}</td>
+        <td>${formatTime(shift.start_time)}</td>
+        <td>${shift.is_closed ? formatTime(shift.end_time) : '—'}</td>
+        <td><span class="pill ${shift.is_closed ? 'closed' : 'open'}">${shift.is_closed ? 'Closed' : 'Open'}</span></td>
+        <td>${action}</td>
+      </tr>`;
+    }).join('')}</tbody></table>`;
+  }
+
+  $('#shifts-table').addEventListener('click', async event => {
+    const button = event.target.closest('button[data-shift]');
+    if (!button) return;
+    const shift = JSON.parse(button.dataset.shift);
+    const verb = button.dataset.action === 'close_shift' ? 'Close' : 'Reopen';
+    if (!confirm(`${verb} ${shift.username}'s ${shift.shift_name || ''} shift of ${formatDate(shift.shift_date)} at ${shift.branch}?`)) return;
+    button.disabled = true;
+    try {
+      await post({ action: button.dataset.action, ...shift });
+      await load();
+    } catch (error) {
+      button.disabled = false;
+      $('#shifts-status').textContent = error.message;
+    }
+  });
+  ['#shift-branch', '#shift-date', '#shift-open-only'].forEach(selector => $(selector).addEventListener('change', renderShifts));
+
+  // ---------- Change log ----------
+  function renderLog() {
+    if (!commands.length) { $('#log-table').innerHTML = '<p class="empty">No changes sent yet.</p>'; return; }
+    $('#log-table').innerHTML = `<table><thead><tr><th>When</th><th>Change</th><th>User</th><th>Branch</th><th>By</th><th>Status</th><th></th></tr></thead><tbody>${commands.map(command => {
+      const details = command.details || {};
+      const extra = command.action.endsWith('shift') ? ` · ${escapeHtml(details.shift_name || '')} ${formatDate(details.shift_date)}` : (details.password_changed ? ' · with password' : '');
+      return `<tr>
+        <td class="muted">${escapeHtml(formatStamp(command.created_at))}</td>
+        <td>${escapeHtml(command.action_label)}${extra}</td>
+        <td class="name">${escapeHtml(command.username)}</td>
+        <td>${escapeHtml(command.branch)}</td>
+        <td class="muted">${escapeHtml(command.created_by)}</td>
+        <td><span class="pill ${command.status}">${escapeHtml(command.status)}</span>${command.error ? `<div class="muted">${escapeHtml(command.error)}</div>` : ''}</td>
+        <td>${command.status === 'pending' ? `<button class="btn small danger" data-cancel="${command.id}">Cancel</button>` : ''}</td>
+      </tr>`;
+    }).join('')}</tbody></table>`;
+  }
+  $('#log-table').addEventListener('click', async event => {
+    const button = event.target.closest('button[data-cancel]');
+    if (!button || !confirm('Cancel this change? The branch will not apply it.')) return;
+    button.disabled = true;
+    try { await post({ action: 'cancel', command_id: button.dataset.cancel }); await load(); }
+    catch (error) { button.disabled = false; alert(error.message); }
+  });
+
+  // ---------- Load ----------
+  async function load() {
+    try {
+      const response = await fetch(`/api/pos-users/?_=${Date.now()}`, { cache: 'no-store' });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.message || 'Could not load POS users.');
+      branches = data.branches || [];
+      users = data.users || [];
+      shifts = data.shifts || [];
+      commands = data.commands || [];
+      const select = $('#shift-branch');
+      const current = select.value;
+      select.innerHTML = '<option value="">All branches</option>' + branches.map(branch => `<option>${escapeHtml(branch.name)}</option>`).join('');
+      select.value = current;
+      renderUsers();
+      renderShifts();
+      renderLog();
+    } catch (error) {
+      $('#users-status').textContent = error.message;
+    }
+  }
+
+  $('#user-filter').addEventListener('input', renderUsers);
+  load();
+  setInterval(() => { if (!document.querySelector('dialog[open]')) load(); }, 30000);
+</script>
+</body>
+</html>

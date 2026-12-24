@@ -81,6 +81,14 @@
     .action-button { margin-top:10px; padding:8px 12px; color:var(--red); background:var(--red-soft); border:1px solid #f3c9c2; border-radius:3px; cursor:pointer; font:700 10px Arial,sans-serif; text-transform:uppercase; }
     .action-button:hover { color:#fff; background:var(--red); border-color:var(--red); }
 
+    .key-cell { display:flex; flex-direction:column; gap:6px; align-items:flex-start; }
+    .key-meta { color:var(--muted); font:11px Arial,sans-serif; }
+    .key-meta.missing { color:var(--red); font-weight:700; }
+    .key-button { padding:7px 11px; color:var(--teal-dark); background:none; border:1px solid #b9cdc7; border-radius:4px; cursor:pointer; font:700 10px Arial,sans-serif; text-transform:uppercase; }
+    .key-button:hover { background:#eef6f3; }
+    .key-box { margin:0 22px 18px; padding:16px 18px; background:#fffbea; border:1px solid #ecd9a0; border-radius:5px; font:13px/1.6 Arial,sans-serif; }
+    .key-box code { display:block; margin:8px 0; padding:10px 12px; background:#fff; border:1px solid #e3d6ad; border-radius:3px; font:16px Consolas,monospace; word-break:break-all; user-select:all; }
+    .key-help { margin:14px 22px 20px; color:var(--muted); font:12px/1.6 Arial,sans-serif; }
     .empty { padding:30px 22px; color:var(--muted); text-align:center; font:13px Arial,sans-serif; }
     .toast { position:fixed; left:50%; bottom:24px; z-index:60; max-width:90vw; padding:12px 18px; color:#fff; background:var(--ink); border-radius:6px; box-shadow:0 10px 30px rgba(0,0,0,.2); font:13px Arial,sans-serif; transform:translate(-50%, 30px); opacity:0; pointer-events:none; transition:opacity .2s, transform .2s; }
     .toast.show { opacity:1; transform:translate(-50%, 0); }
@@ -134,7 +142,7 @@
 <div class="shell">
   <header>
     <div><p class="eyebrow">Lora operations</p><h1>Branch settings</h1></div>
-    <nav class="nav" aria-label="Main navigation"><a class="nav-link" href="/stock/">Main stock</a><a class="nav-link" href="/stock/product-matrix/">Branch stock matrix</a><a class="nav-link" href="/stock/movements/history/">Product movements</a><a class="nav-link" href="/products/deleted/">Deleted products</a><a class="nav-link" href="/">Sale control</a><a class="nav-link" href="/stock/settings/" aria-current="page">Settings</a><form method="post" action="/logout/" class="logout-form">{% csrf_token %}<button type="submit" class="logout-button">Sign out</button></form></nav>
+    <nav class="nav" aria-label="Main navigation"><a class="nav-link" href="/stock/">Main stock</a><a class="nav-link" href="/stock/product-matrix/">Branch stock matrix</a><a class="nav-link" href="/stock/movements/history/">Product movements</a><a class="nav-link" href="/products/deleted/">Deleted products</a><a class="nav-link" href="/products/case-links/">Parent / child</a>{% if user.is_superuser %}<a class="nav-link" href="/pos-users/">POS users</a>{% endif %}<a class="nav-link" href="/">Sale control</a><a class="nav-link" href="/stock/settings/" aria-current="page">Settings</a><form method="post" action="/logout/" class="logout-form">{% csrf_token %}<button type="submit" class="logout-button">Sign out</button></form></nav>
   </header>
   <main>
     <p class="intro">Choose which branches you work with on Main stock, and which branches keep their products to themselves. Changes save as soon as you flip a switch.</p>
@@ -163,7 +171,9 @@
           <input id="branch-filter" class="search" type="search" name="branch-search" placeholder="Search branches" autocomplete="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-1p-ignore aria-label="Search branches">
         </div>
       </div>
+      <div id="key-box" class="key-box" hidden></div>
       <div id="branch-table"><p class="empty">Loading branches...</p></div>
+      <p class="key-help">The <strong>POS key</strong> is the branch's password to Lora. The branch POSViewer needs it to collect POS user changes (new users, passwords, shifts). Create one, then type it into the <strong>Branch key</strong> box on that branch's POSViewer connection screen. Lora shows a key only once; if it is lost or someone else may have it, press Replace key and enter the new one at the branch.</p>
     </section>
   </main>
 
@@ -181,6 +191,8 @@
 </div>
 <script>
   const csrfToken = document.querySelector('[name=csrfmiddlewaretoken]').value;
+  const canManageKeys = {{ user.is_superuser|yesno:"true,false" }};
+  const keyBox = document.querySelector('#key-box');
   const table = document.querySelector('#branch-table');
   const filterInput = document.querySelector('#branch-filter');
   const toast = document.querySelector('#toast');
@@ -247,11 +259,15 @@
       table.innerHTML = `<p class="empty">${branches.length ? 'No branches match.' : 'No branches have connected yet.'}</p>`;
       return;
     }
-    table.innerHTML = `<table><thead><tr><th>Branch</th><th>Show on main stock</th><th>Share products</th></tr></thead><tbody>${rows.map(branch => `
+    table.innerHTML = `<table><thead><tr><th>Branch</th><th>Show on main stock</th><th>Share products</th><th>POS key</th></tr></thead><tbody>${rows.map(branch => `
       <tr class="${branch.show_in_main_stock ? '' : 'is-hidden'}">
         <td><div class="branch-cell"><span class="dot ${branch.online ? 'online' : ''}" title="${branch.online ? 'Online' : 'Offline'}"></span><div><span class="branch-name">${escapeHtml(branch.name)}</span><span class="branch-meta">${branch.online ? 'Online' : 'Offline'}</span></div></div></td>
         <td data-label="Show on main stock">${toggle(branch, 'show_in_main_stock', branch.show_in_main_stock, 'Shown', 'Hidden')}</td>
         <td data-label="Share products">${toggle(branch, 'share_products', branch.share_products, 'Shared', 'Own products only')}${removalBlock(branch)}</td>
+        <td data-label="POS key"><div class="key-cell">
+          <span class="key-meta ${branch.has_key ? '' : 'missing'}">${branch.has_key ? `Set ${escapeHtml(new Date(branch.key_created_at).toLocaleDateString())}${branch.key_created_by ? ' by ' + escapeHtml(branch.key_created_by) : ''}` : 'No key yet'}</span>
+          ${canManageKeys ? `<button type="button" class="key-button" data-key-branch="${escapeHtml(branch.name)}">${branch.has_key ? 'Replace key' : 'Create key'}</button>` : ''}
+        </div></td>
       </tr>`).join('')}</tbody></table>`;
   }
 
@@ -301,6 +317,31 @@
     document.querySelectorAll('[data-view]').forEach(item => item.setAttribute('aria-pressed', String(item === button)));
     render();
   }));
+  table.addEventListener('click', async event => {
+    const button = event.target.closest('button[data-key-branch]');
+    if (!button) return;
+    const name = button.dataset.keyBranch;
+    const branch = branches.find(item => item.name === name);
+    if (branch?.has_key && !confirm(`Replace the key for ${name}? Its POSViewer stops collecting POS user changes until you enter the new key there.`)) return;
+    button.disabled = true;
+    try {
+      const response = await fetch('/api/branches/key/', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-CSRFToken': csrfToken },
+        body: JSON.stringify({ branch: name }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.message || 'Could not create the key.');
+      keyBox.hidden = false;
+      keyBox.innerHTML = `<strong>Key for ${escapeHtml(data.branch)}</strong>: copy it now, Lora will not show it again.<code>${escapeHtml(data.key)}</code>Enter it in the <strong>Branch key</strong> box on the POSViewer connection screen at ${escapeHtml(data.branch)}, then press Save &amp; Connect.`;
+      keyBox.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      await load();
+    } catch (error) {
+      button.disabled = false;
+      showToast(error.message, true);
+    }
+  });
+
   filterInput.addEventListener('input', render);
   let searchTouched = false;
   filterInput.addEventListener('keydown', () => { searchTouched = true; });

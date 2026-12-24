@@ -15,6 +15,7 @@ public sealed class ConnectionForm : Form
     private readonly TextBox _apiUrlTextBox = new();
     private readonly ComboBox _deviceRoleComboBox = new();
     private readonly TextBox _branchNameTextBox = new();
+    private readonly TextBox _branchKeyTextBox = new();
     private readonly ComboBox _printerComboBox = new();
     private readonly Button _testPrinterButton = new();
     private readonly Button _testSqlButton = new();
@@ -46,6 +47,7 @@ public sealed class ConnectionForm : Form
         _apiUrlTextBox.Text = ConnectionSettings.DefaultApiBaseUrl;
         _deviceRoleComboBox.SelectedItem = "Branch PC";
         _branchNameTextBox.Clear();
+        _branchKeyTextBox.Clear();
 
         var saved = ConnectionSettings.Load();
         if (saved.RememberLogin)
@@ -62,6 +64,7 @@ public sealed class ConnectionForm : Form
                 _deviceRoleComboBox.SelectedItem = saved.DeviceRole;
             }
             _branchNameTextBox.Text = saved.BranchName;
+            _branchKeyTextBox.Text = saved.BranchKey;
             SelectSavedPrinter(saved.PrinterName);
         }
 
@@ -109,7 +112,7 @@ public sealed class ConnectionForm : Form
         FormBorderStyle = FormBorderStyle.FixedSingle;
         MaximizeBox = false;
         MinimizeBox = false;
-        Size = new Size(520, 610);
+        Size = new Size(520, 650);
 
         var titleLabel = new Label
         {
@@ -198,24 +201,35 @@ public sealed class ConnectionForm : Form
         _printerComboBox.Size = new Size(300, 28);
         LoadPrinters();
 
+        var branchKeyLabel = new Label
+        {
+            Text = "Branch key:",
+            Location = new Point(20, 450),
+            AutoSize = true
+        };
+        _branchKeyTextBox.Location = new Point(160, 446);
+        _branchKeyTextBox.Size = new Size(300, 28);
+        _branchKeyTextBox.UseSystemPasswordChar = true;
+        _branchKeyTextBox.PlaceholderText = "From Lora Settings (for POS users)";
+
         _testSqlButton.Text = "Test SQL";
         _testSqlButton.Size = new Size(125, 35);
-        _testSqlButton.Location = new Point(160, 450);
+        _testSqlButton.Location = new Point(160, 490);
         _testSqlButton.Click += async (_, _) => await TestSqlConnectionAsync();
 
         _testPrinterButton.Text = "Test Printer";
         _testPrinterButton.Size = new Size(125, 35);
-        _testPrinterButton.Location = new Point(25, 450);
+        _testPrinterButton.Location = new Point(25, 490);
         _testPrinterButton.Click += (_, _) => TestPrinter();
 
         _testApiButton.Text = "Test API";
         _testApiButton.Size = new Size(125, 35);
-        _testApiButton.Location = new Point(295, 450);
+        _testApiButton.Location = new Point(295, 490);
         _testApiButton.Click += async (_, _) => await TestApiConnectionAsync();
 
         _saveAndConnectButton.Text = "Save & Connect";
         _saveAndConnectButton.Size = new Size(150, 35);
-        _saveAndConnectButton.Location = new Point(160, 495);
+        _saveAndConnectButton.Location = new Point(160, 535);
         _saveAndConnectButton.BackColor = Color.FromArgb(0, 120, 215);
         _saveAndConnectButton.ForeColor = Color.White;
         _saveAndConnectButton.FlatStyle = FlatStyle.Flat;
@@ -235,7 +249,7 @@ public sealed class ConnectionForm : Form
         };
 
         _statusLabel.AutoSize = true;
-        _statusLabel.Location = new Point(20, 545);
+        _statusLabel.Location = new Point(20, 585);
         _statusLabel.ForeColor = Color.ForestGreen;
 
         Controls.Add(titleLabel);
@@ -255,6 +269,8 @@ public sealed class ConnectionForm : Form
         Controls.Add(_deviceRoleComboBox);
         Controls.Add(branchNameLabel);
         Controls.Add(_branchNameTextBox);
+        Controls.Add(branchKeyLabel);
+        Controls.Add(_branchKeyTextBox);
         Controls.Add(printerLabel);
         Controls.Add(_printerComboBox);
         Controls.Add(_testPrinterButton);
@@ -291,6 +307,7 @@ public sealed class ConnectionForm : Form
         _passwordTextBox.Text = saved.Password;
         _apiUrlTextBox.Text = string.IsNullOrWhiteSpace(saved.ApiBaseUrl) ? ConnectionSettings.DefaultApiBaseUrl : saved.ApiBaseUrl;
         _branchNameTextBox.Text = saved.BranchName;
+        _branchKeyTextBox.Text = saved.BranchKey;
         SelectSavedPrinter(saved.PrinterName);
         UpdateAuthenticationFields();
     }
@@ -340,6 +357,7 @@ public sealed class ConnectionForm : Form
             RememberLogin = _rememberLoginCheckBox.Checked,
             DeviceRole = _deviceRoleComboBox.SelectedItem?.ToString() ?? "Branch PC",
             BranchName = _branchNameTextBox.Text.Trim(),
+            BranchKey = _branchKeyTextBox.Text.Trim(),
             ApiBaseUrl = string.IsNullOrWhiteSpace(_apiUrlTextBox.Text) ? ConnectionSettings.DefaultApiBaseUrl : _apiUrlTextBox.Text.Trim(),
             PrinterName = _printerComboBox.SelectedItem?.ToString() == "No printers found" ? string.Empty : _printerComboBox.SelectedItem?.ToString() ?? string.Empty
         };

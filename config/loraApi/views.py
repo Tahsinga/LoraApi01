@@ -1,5 +1,6 @@
 import hashlib
 import hmac
+import secrets
 import json
 import time
 import uuid
@@ -25,7 +26,7 @@ from django.utils.dateparse import parse_date, parse_datetime, parse_time
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.gzip import gzip_page
 
-from .models import BranchHeartbeat, BranchProductRemoval, BranchVisibility, DeletedProductSighting, DeletionRecord, InvoiceReprintRequest, MainStockBalance, ProductCatalog, ProductDeletionRequest, ProductIdCounter, ProductRename, ProductRenameBranch, RenameIgnoredBranch, SalesReportRequest, SalesReportSchedule, StockMovement, StockTransfer
+from .models import BranchApiKey, BranchCaseReport, BranchCaseSetting, BranchPosReport, BranchPosUser, BranchShift, PosUserCommand, ProductCaseLink, BranchHeartbeat, BranchProductRemoval, BranchVisibility, DeletedProductSighting, DeletionRecord, InvoiceReprintRequest, MainStockBalance, ProductCatalog, ProductDeletionRequest, ProductIdCounter, ProductRename, ProductRenameBranch, RenameIgnoredBranch, SalesReportRequest, SalesReportSchedule, StockMovement, StockTransfer
 from .state_store import sync_users_to_state
 from .branch_restore import MAIN_FALLBACK_SQL, build_restore_script
 
@@ -891,9 +892,13 @@ def branch_settings_api(request):
                 removal_counts.setdefault(row['source_branch'].strip().lower(), {})[row['status']] = row['total']
         except (OperationalError, ProgrammingError):
             pass
+        keys = {key.branch.strip().lower(): key for key in BranchApiKey.objects.all()}
         branches = [
             {
                 'name': name,
+                'has_key': name.lower() in keys,
+                'key_created_at': keys[name.lower()].created_at.isoformat() if name.lower() in keys else None,
+                'key_created_by': keys[name.lower()].created_by if name.lower() in keys else '',
                 'show_in_main_stock': name.lower() not in hidden,
                 'share_products': name.lower() not in isolated,
                 'online': name.lower() in online,
@@ -933,6 +938,317 @@ def branch_settings_api(request):
         })
 
     return JsonResponse({'status': 'error', 'message': 'Use GET or POST method'}, status=405)
+
+
+def catalog_product_names(product_ids):
+    """Best known name for each product id, preferring the MAIN catalog row."""
+    names = {}
+    if not product_ids:
+        return names
+    rows = ProductCatalog.objects.filter(product_id__in=set(product_ids)).order_by(
+        Case(When(branch__iexact='MAIN', then=0), default=1, output_field=IntegerField()),
+        '-updated_at',
+    ).values_list('product_id', 'product_name')
+    for product_id, name in rows:
+        if name and product_id not in names:
+            names[product_id] = name
+    return names
+
+
+def case_link_payload(link):
+    return {
+        'child_product_id': link.child_product_id,
+        'child_name': link.child_name,
+        'parent_product_id': link.parent_product_id,
+        'parent_name': link.parent_name,
+        'case_qty': link.case_qty,
+        'removed': link.removed,
+        'updated_by': link.updated_by,
+        'updated_at': link.updated_at.isoformat() if link.updated_at else None,
+    }
+
+
+def branch_link_state(settings, child_id, parent_id, case_qty):
+    """Compare one branch's reported Quantum settings against the wanted link."""
+    child = settings.get(child_id)
+    parent = settings.get(parent_id)
+    branch_parent = child.parent_product_id if child else 0
+    branch_qty = parent.case_qty if parent else 0
+    if branch_parent == parent_id and branch_qty == case_qty:
+        state = 'applied'
+    elif branch_parent == 0 and branch_qty == 0:
+        state = 'missing'
+    else:
+        state = 'different'
+    return {'state': state, 'parent_product_id': branch_parent, 'case_qty': branch_qty}
+
+
+@login_required(login_url='/login/')
+def case_links_page(request):
+    """Set parent (case) and child products once for every branch."""
+    response = render(request, 'loraApi/case_links.html')
+    response['Cache-Control'] = 'no-store, no-cache, must-revalidate, max-age=0'
+    return response
+
+
+@login_required(login_url='/login/')
+@retry_on_database_lock
+def case_links_api(request):
+    if request.method == 'GET' and 'q' in request.GET:
+        query = str(request.GET.get('q', '')).strip()
+        if not query:
+            return JsonResponse({'status': 'ok', 'products': []})
+        filters = Q(product_name__icontains=query) | Q(product_code__icontains=query) | Q(barcode__icontains=query)
+        if query.isdigit():
+            filters |= Q(product_id=int(query))
+        rows = ProductCatalog.objects.filter(filters, branch_confirmed=True).order_by(
+            Case(When(branch__iexact='MAIN', then=0), default=1, output_field=IntegerField()),
+            'product_name',
+        ).values('product_id', 'product_name', 'product_code', 'barcode')[:300]
+        products = {}
+        for row in rows:
+            products.setdefault(row['product_id'], row)
+            if len(products) >= 25:
+                break
+        return JsonResponse({'status': 'ok', 'products': list(products.values())})
+
+    if request.method == 'GET':
+        reported_at = {report.branch.strip(): report.reported_at for report in BranchCaseReport.objects.all()}
+        settings_by_branch = {name: {} for name in reported_at}
+        for setting in BranchCaseSetting.objects.all():
+            key = next((name for name in settings_by_branch if name.lower() == setting.branch.strip().lower()), setting.branch.strip())
+            settings_by_branch.setdefault(key, {})[setting.product_id] = setting
+        reported_branches = sorted(settings_by_branch, key=str.lower)
+        branch_names = {name.lower(): name for name in known_branch_names()}
+        for name in reported_branches:
+            branch_names.setdefault(name.lower(), name)
+        branches = [
+            {
+                'name': name,
+                'reported': name in settings_by_branch,
+                'reported_at': reported_at[name].isoformat() if name in reported_at else None,
+            }
+            for name in sorted(branch_names.values(), key=str.lower)
+            if name.casefold() != 'main'
+        ]
+
+        links = []
+        lora_children = set()
+        for link in ProductCaseLink.objects.filter(removed=False):
+            lora_children.add(link.child_product_id)
+            payload = case_link_payload(link)
+            payload['source'] = 'lora'
+            payload['branches'] = {
+                name: branch_link_state(settings, link.child_product_id, link.parent_product_id, link.case_qty)
+                for name, settings in settings_by_branch.items()
+            }
+            links.append(payload)
+
+        # Links already set directly in a branch's Quantum but not (yet) managed by Lora.
+        branch_only = {}
+        for name, settings in settings_by_branch.items():
+            for setting in settings.values():
+                if setting.parent_product_id > 0 and setting.product_id not in lora_children:
+                    branch_only.setdefault(setting.product_id, []).append((name, setting))
+        name_lookup = catalog_product_names(
+            [child_id for child_id in branch_only]
+            + [setting.parent_product_id for rows in branch_only.values() for _, setting in rows]
+        )
+        for child_id, rows in branch_only.items():
+            votes = {}
+            for name, setting in rows:
+                parent = settings_by_branch[name].get(setting.parent_product_id)
+                key = (setting.parent_product_id, parent.case_qty if parent else 0)
+                votes[key] = votes.get(key, 0) + 1
+            parent_id, case_qty = max(votes, key=lambda key: (votes[key], key[1]))
+            child_name = next((setting.product_name for _, setting in rows if setting.product_name), '')
+            parent_setting = next(
+                (settings_by_branch[name].get(parent_id) for name, _ in rows if settings_by_branch[name].get(parent_id)),
+                None,
+            )
+            links.append({
+                'child_product_id': child_id,
+                'child_name': child_name or name_lookup.get(child_id, ''),
+                'parent_product_id': parent_id,
+                'parent_name': (parent_setting.product_name if parent_setting else '') or name_lookup.get(parent_id, ''),
+                'case_qty': case_qty,
+                'removed': False,
+                'updated_by': '',
+                'updated_at': None,
+                'source': 'branch',
+                'branches': {
+                    name: branch_link_state(settings, child_id, parent_id, case_qty)
+                    for name, settings in settings_by_branch.items()
+                },
+            })
+
+        links.sort(key=lambda item: ((item['parent_name'] or '').lower(), (item['child_name'] or '').lower()))
+        return JsonResponse({'status': 'ok', 'branches': branches, 'links': links})
+
+    if request.method != 'POST':
+        return JsonResponse({'status': 'error', 'message': 'Use GET or POST method'}, status=405)
+
+    try:
+        payload = json.loads(request.body or '{}')
+        action = str(payload.get('action', 'set')).strip().lower()
+        child_id = int(payload.get('child_product_id'))
+    except (TypeError, ValueError, json.JSONDecodeError):
+        return JsonResponse({'status': 'error', 'message': 'A child product is required.'}, status=400)
+    username = request.user.get_username()
+
+    if action == 'remove':
+        link = ProductCaseLink.objects.filter(child_product_id=child_id).first()
+        if link is None:
+            # Branch-only link: record a removal so every branch clears it.
+            names = catalog_product_names([child_id])
+            link = ProductCaseLink(child_product_id=child_id, child_name=names.get(child_id, ''), parent_product_id=0)
+        link.removed = True
+        link.updated_by = username
+        link.save()
+        return JsonResponse({'status': 'ok', 'link': case_link_payload(link)})
+
+    if action != 'set':
+        return JsonResponse({'status': 'error', 'message': 'Unknown action.'}, status=400)
+
+    try:
+        parent_id = int(payload.get('parent_product_id'))
+        case_qty = int(payload.get('case_qty'))
+    except (TypeError, ValueError):
+        return JsonResponse({'status': 'error', 'message': 'Choose a parent product and enter a whole case quantity.'}, status=400)
+    if child_id <= 0 or parent_id <= 0:
+        return JsonResponse({'status': 'error', 'message': 'Choose both a child and a parent product.'}, status=400)
+    if child_id == parent_id:
+        return JsonResponse({'status': 'error', 'message': 'A product cannot be its own parent.'}, status=400)
+    if case_qty < 1:
+        return JsonResponse({'status': 'error', 'message': 'Case quantity must be at least 1.'}, status=400)
+
+    active_parents = dict(ProductCaseLink.objects.filter(removed=False).values_list('child_product_id', 'parent_product_id'))
+    active_parents[child_id] = parent_id
+    seen = set()
+    current = parent_id
+    while current in active_parents and current not in seen:
+        seen.add(current)
+        current = active_parents[current]
+        if current == child_id:
+            return JsonResponse({'status': 'error', 'message': 'That link would make a loop: the parent is already inside this child.'}, status=400)
+
+    names = catalog_product_names([child_id, parent_id])
+    child_name = str(payload.get('child_name', '')).strip() or names.get(child_id, '')
+    parent_name = str(payload.get('parent_name', '')).strip() or names.get(parent_id, '')
+    with transaction.atomic():
+        link, _ = ProductCaseLink.objects.select_for_update().get_or_create(
+            child_product_id=child_id,
+            defaults={'parent_product_id': parent_id},
+        )
+        link.child_name = child_name
+        link.parent_product_id = parent_id
+        link.parent_name = parent_name
+        link.case_qty = case_qty
+        link.removed = False
+        link.updated_by = username
+        link.save()
+        # Quantum keeps one case quantity per parent, so siblings share it.
+        siblings = ProductCaseLink.objects.filter(parent_product_id=parent_id, removed=False).exclude(pk=link.pk).exclude(case_qty=case_qty)
+        sibling_count = siblings.update(case_qty=case_qty, updated_at=timezone.now())
+    return JsonResponse({'status': 'ok', 'link': case_link_payload(link), 'siblings_updated': sibling_count})
+
+
+@csrf_exempt
+def branch_case_links(request):
+    """Links the branch POS should write into Quantum's Products table."""
+    if request.method != 'GET':
+        return JsonResponse({'status': 'error', 'message': 'Use GET method'}, status=405)
+    links = ProductCaseLink.objects.all()
+    since = parse_datetime(str(request.GET.get('since', '')).strip())
+    full_snapshot = since is None
+    if not full_snapshot:
+        if timezone.is_naive(since):
+            since = timezone.make_aware(since, timezone.get_current_timezone())
+        links = links.filter(updated_at__gte=since - timedelta(seconds=3))
+    return JsonResponse({
+        'status': 'ok',
+        'full': full_snapshot,
+        'links': [case_link_payload(link) for link in links.order_by('updated_at', 'pk')],
+    })
+
+
+@csrf_exempt
+@retry_on_database_lock
+def report_branch_case_settings(request):
+    """A branch reports every product its Quantum has marked as a case, child or both."""
+    if request.method != 'POST':
+        return JsonResponse({'status': 'error', 'message': 'Use POST method'}, status=405)
+    try:
+        payload = json.loads(request.body or '{}')
+    except json.JSONDecodeError:
+        return JsonResponse({'status': 'error', 'message': 'Invalid JSON'}, status=400)
+    branch = str(payload.get('branch', '')).strip()
+    products = payload.get('products')
+    if not branch or not isinstance(products, list):
+        return JsonResponse({'status': 'error', 'message': 'Branch and a products list are required.'}, status=400)
+
+    rows = {}
+    for item in products:
+        if not isinstance(item, dict):
+            continue
+        try:
+            product_id = int(item.get('product_id'))
+            is_case = int(item.get('is_case') or 0)
+            case_qty = int(Decimal(str(item.get('case_qty') or 0)))
+            parent_id = int(item.get('parent_product_id') or 0)
+        except (TypeError, ValueError, InvalidOperation):
+            continue
+        if product_id <= 0:
+            continue
+        rows[product_id] = BranchCaseSetting(
+            branch=branch,
+            product_id=product_id,
+            product_name=str(item.get('product_name', '')).strip()[:250],
+            is_case=is_case,
+            case_qty=case_qty,
+            parent_product_id=max(parent_id, 0),
+        )
+    with transaction.atomic():
+        BranchCaseSetting.objects.filter(branch__iexact=branch).delete()
+        BranchCaseSetting.objects.bulk_create(rows.values(), batch_size=500)
+        report = BranchCaseReport.objects.filter(branch__iexact=branch).first() or BranchCaseReport(branch=branch)
+        report.save()
+    return JsonResponse({'status': 'ok', 'branch': branch, 'saved': len(rows)})
+
+
+def hash_branch_key(key):
+    return hashlib.sha256(key.encode('utf-8')).hexdigest()
+
+
+def branch_key_error(request, branch):
+    """None when the request carries this branch's key, otherwise a 403 response."""
+    sent = str(request.headers.get('X-Lora-Branch-Key', '')).strip()
+    stored = BranchApiKey.objects.filter(branch__iexact=branch.strip()).first()
+    if stored is None:
+        return JsonResponse({'status': 'error', 'message': f'No branch key is set up for {branch}. Create one on the Lora Settings page and enter it in POSViewer.'}, status=403)
+    if not sent or not hmac.compare_digest(hash_branch_key(sent), stored.key_hash):
+        return JsonResponse({'status': 'error', 'message': 'Wrong or missing branch key.'}, status=403)
+    return None
+
+
+@user_passes_test(lambda user: user.is_authenticated and user.is_superuser, login_url='/login/')
+def branch_key_api(request):
+    """Create (or replace) a branch's key. The key is returned once and only its hash is kept."""
+    if request.method != 'POST':
+        return JsonResponse({'status': 'error', 'message': 'Use POST method'}, status=405)
+    try:
+        payload = json.loads(request.body or '{}')
+    except json.JSONDecodeError:
+        return JsonResponse({'status': 'error', 'message': 'Invalid JSON'}, status=400)
+    branch = {name.lower(): name for name in known_branch_names()}.get(str(payload.get('branch', '')).strip().lower())
+    if not branch:
+        return JsonResponse({'status': 'error', 'message': 'Choose a branch from the list.'}, status=400)
+    key = secrets.token_urlsafe(24)
+    record = BranchApiKey.objects.filter(branch__iexact=branch).first() or BranchApiKey(branch=branch)
+    record.key_hash = hash_branch_key(key)
+    record.created_by = request.user.get_username()
+    record.save()
+    return JsonResponse({'status': 'ok', 'branch': branch, 'key': key})
 
 
 @login_required(login_url='/login/')
@@ -5739,3 +6055,402 @@ def confirm_deletion(request):
         'deletion_id': deletion_id,
         'branch': branch
     })
+
+
+# ---------------------------------------------------------------------------
+# Quantum POS users and shifts, managed for every branch from one page.
+# ---------------------------------------------------------------------------
+
+POS_COMMAND_EXPIRY_DAYS = 7
+POS_SHIFT_DAYS = 7
+
+
+def pos_command_public_payload(command):
+    try:
+        payload = json.loads(command.payload or '{}')
+    except json.JSONDecodeError:
+        payload = {}
+    payload.pop('password', None)
+    return {
+        'id': command.command_id,
+        'branch': command.branch,
+        'action': command.action,
+        'action_label': command.get_action_display(),
+        'username': command.username,
+        'details': payload,
+        'status': command.status,
+        'error': command.error,
+        'created_by': command.created_by,
+        'created_at': command.created_at.isoformat() if command.created_at else None,
+        'completed_at': command.completed_at.isoformat() if command.completed_at else None,
+    }
+
+
+def wipe_pos_command_password(command):
+    try:
+        payload = json.loads(command.payload or '{}')
+    except json.JSONDecodeError:
+        payload = {}
+    if 'password' in payload:
+        payload.pop('password')
+        payload['password_changed'] = True
+        command.payload = json.dumps(payload)
+
+
+def expire_pos_commands():
+    cutoff = timezone.now() - timedelta(days=POS_COMMAND_EXPIRY_DAYS)
+    for command in PosUserCommand.objects.filter(status='pending', created_at__lt=cutoff):
+        wipe_pos_command_password(command)
+        command.status = 'failed'
+        command.error = f'Expired: the branch did not collect it within {POS_COMMAND_EXPIRY_DAYS} days.'
+        command.completed_at = timezone.now()
+        command.save(update_fields=['payload', 'status', 'error', 'completed_at'])
+
+
+def queue_pos_command(branch, action, username, payload, created_by, replaces=()):
+    """Queue a command, cancelling older pending ones it makes pointless."""
+    replaces = set(replaces) | {action}
+    for old in PosUserCommand.objects.filter(branch__iexact=branch, username__iexact=username, status='pending', action__in=replaces):
+        if action in ('close_shift', 'open_shift'):
+            try:
+                old_payload = json.loads(old.payload or '{}')
+            except json.JSONDecodeError:
+                old_payload = {}
+            if (old_payload.get('shift_name'), old_payload.get('shift_date')) != (payload.get('shift_name'), payload.get('shift_date')):
+                continue
+        wipe_pos_command_password(old)
+        old.status = 'cancelled'
+        old.error = 'Replaced by a newer change.'
+        old.completed_at = timezone.now()
+        old.save(update_fields=['payload', 'status', 'error', 'completed_at'])
+    return PosUserCommand.objects.create(
+        command_id=uuid.uuid4().hex,
+        branch=branch,
+        action=action,
+        username=username,
+        payload=json.dumps(payload),
+        created_by=created_by,
+    )
+
+
+@user_passes_test(is_admin, login_url='/login/')
+def pos_users_page(request):
+    """Create Quantum POS users, choose their branches, change passwords and manage shifts."""
+    response = render(request, 'loraApi/pos_users.html')
+    response['Cache-Control'] = 'no-store, no-cache, must-revalidate, max-age=0'
+    return response
+
+
+def pos_branch_names():
+    reported = {name.strip() for name in BranchPosReport.objects.values_list('branch', flat=True)}
+    names = {name.lower(): name for name in known_branch_names()}
+    for name in reported:
+        names.setdefault(name.lower(), name)
+    return sorted((name for name in names.values() if name.casefold() != 'main'), key=str.lower)
+
+
+@user_passes_test(is_admin, login_url='/login/')
+@retry_on_database_lock
+def pos_users_api(request):
+    expire_pos_commands()
+    if request.method == 'GET':
+        branch_names = pos_branch_names()
+        canonical = {name.lower(): name for name in branch_names}
+        reports = {report.branch.strip().lower(): report.reported_at for report in BranchPosReport.objects.all()}
+        online_before = timezone.now() - timedelta(seconds=BRANCH_ONLINE_SECONDS)
+        online = {name.strip().lower() for name in BranchHeartbeat.objects.filter(last_seen__gt=online_before).values_list('branch', flat=True)}
+        now = time.time()
+        online |= {key for key, branch in CONNECTED_BRANCHES.items() if now - branch['last_seen'] <= BRANCH_ONLINE_SECONDS}
+        keyed = {name.strip().lower() for name in BranchApiKey.objects.values_list('branch', flat=True)}
+        branches = [
+            {
+                'name': name,
+                'online': name.lower() in online,
+                'has_key': name.lower() in keyed,
+                'reported_at': reports[name.lower()].isoformat() if name.lower() in reports else None,
+            }
+            for name in branch_names
+        ]
+
+        users = {}
+
+        def user_entry(username):
+            return users.setdefault(username.lower(), {
+                'username': username, 'real_name': '', 'is_admin': False, 'is_supervisor': False, 'branches': {},
+            })
+
+        for row in BranchPosUser.objects.all():
+            entry = user_entry(row.username)
+            entry['real_name'] = entry['real_name'] or row.real_name
+            entry['is_admin'] = entry['is_admin'] or row.is_admin
+            entry['is_supervisor'] = entry['is_supervisor'] or row.is_supervisor
+            branch = canonical.get(row.branch.strip().lower(), row.branch.strip())
+            entry['branches'][branch] = {
+                'state': 'active' if row.is_active else 'blocked',
+                'user_branch': row.user_branch,
+                'is_all_branches': row.is_all_branches,
+            }
+
+        pending = list(PosUserCommand.objects.filter(status='pending').order_by('created_at'))
+        for command in pending:
+            if command.action not in ('save_user', 'deactivate_user'):
+                continue
+            entry = user_entry(command.username)
+            details = json.loads(command.payload or '{}')
+            if command.action == 'save_user' and not entry['real_name']:
+                entry['real_name'] = details.get('real_name', '')
+            branch = canonical.get(command.branch.strip().lower(), command.branch.strip())
+            state = entry['branches'].setdefault(branch, {'state': 'absent'})
+            state['pending'] = 'allow' if command.action == 'save_user' else 'block'
+
+        shift_cutoff = int((timezone.localdate() - timedelta(days=POS_SHIFT_DAYS - 1)).strftime('%Y%m%d'))
+        shifts = [
+            {
+                'branch': canonical.get(shift.branch.strip().lower(), shift.branch.strip()),
+                'username': shift.username,
+                'shift_name': shift.shift_name,
+                'shift_date': shift.shift_date,
+                'start_time': shift.start_time,
+                'end_time': shift.end_time,
+                'is_closed': shift.is_closed,
+            }
+            for shift in BranchShift.objects.filter(shift_date__gte=shift_cutoff).order_by('-shift_date', '-start_time')[:2000]
+        ]
+        recent = PosUserCommand.objects.order_by('-created_at')[:100]
+        return JsonResponse({
+            'status': 'ok',
+            'branches': branches,
+            'users': sorted(users.values(), key=lambda item: item['username'].lower()),
+            'shifts': shifts,
+            'commands': [pos_command_public_payload(command) for command in recent],
+        })
+
+    if request.method != 'POST':
+        return JsonResponse({'status': 'error', 'message': 'Use GET or POST method'}, status=405)
+    try:
+        payload = json.loads(request.body or '{}')
+    except json.JSONDecodeError:
+        return JsonResponse({'status': 'error', 'message': 'Invalid JSON'}, status=400)
+    action = str(payload.get('action', '')).strip()
+    username = str(payload.get('username', '')).strip()
+    created_by = request.user.get_username()
+    if action != 'cancel' and (not username or len(username) > 100):
+        return JsonResponse({'status': 'error', 'message': 'Enter a username (up to 100 characters).'}, status=400)
+    password = payload.get('password')
+    password = '' if password is None else str(password)
+    if password and len(password) < 4:
+        return JsonResponse({'status': 'error', 'message': 'The password must be at least 4 characters.'}, status=400)
+    known = {name.lower(): name for name in pos_branch_names()}
+
+    def clean_branches(values):
+        if not isinstance(values, list):
+            return None
+        cleaned = []
+        for value in values:
+            name = known.get(str(value).strip().lower())
+            if name is None:
+                return None
+            if name not in cleaned:
+                cleaned.append(name)
+        return cleaned
+
+    if action == 'save_user':
+        allowed = clean_branches(payload.get('branches'))
+        if allowed is None:
+            return JsonResponse({'status': 'error', 'message': 'Choose branches from the list.'}, status=400)
+        real_name = str(payload.get('real_name', '')).strip()[:255]
+        details = {
+            'real_name': real_name,
+            'is_admin': bool(payload.get('is_admin')),
+            'is_supervisor': bool(payload.get('is_supervisor')),
+        }
+        existing = {
+            row.branch.strip().lower(): row
+            for row in BranchPosUser.objects.filter(username__iexact=username)
+        }
+        needs_password = [name for name in allowed if name.lower() not in existing]
+        if needs_password and not password:
+            return JsonResponse({
+                'status': 'error',
+                'message': f'Enter a password: the user does not exist yet in {", ".join(needs_password)}.',
+                'needs_password': needs_password,
+            }, status=400)
+        queued = []
+        with transaction.atomic():
+            for name in allowed:
+                command_payload = dict(details)
+                if password:
+                    command_payload['password'] = password
+                queue_pos_command(name, 'save_user', username, command_payload, created_by, replaces=('deactivate_user', 'set_password'))
+                queued.append(name)
+            blocked = []
+            for name in known.values():
+                if name in allowed:
+                    continue
+                row = existing.get(name.lower())
+                has_pending_allow = PosUserCommand.objects.filter(branch__iexact=name, username__iexact=username, status='pending', action='save_user').exists()
+                if (row and row.is_active) or has_pending_allow:
+                    queue_pos_command(name, 'deactivate_user', username, {}, created_by, replaces=('save_user', 'set_password'))
+                    blocked.append(name)
+        return JsonResponse({'status': 'ok', 'allowed': queued, 'blocked': blocked})
+
+    if action == 'set_password':
+        branches = clean_branches(payload.get('branches'))
+        if not branches:
+            return JsonResponse({'status': 'error', 'message': 'Choose at least one branch.'}, status=400)
+        if not password:
+            return JsonResponse({'status': 'error', 'message': 'Enter the new password.'}, status=400)
+        with transaction.atomic():
+            for name in branches:
+                queue_pos_command(name, 'set_password', username, {'password': password}, created_by)
+        return JsonResponse({'status': 'ok', 'branches': branches})
+
+    if action in ('close_shift', 'open_shift'):
+        branch = known.get(str(payload.get('branch', '')).strip().lower())
+        shift_name = str(payload.get('shift_name', '')).strip()
+        try:
+            shift_date = int(payload.get('shift_date'))
+            datetime.strptime(str(shift_date), '%Y%m%d')
+        except (TypeError, ValueError):
+            return JsonResponse({'status': 'error', 'message': 'A valid shift date is required.'}, status=400)
+        if not branch:
+            return JsonResponse({'status': 'error', 'message': 'Choose a branch.'}, status=400)
+        command = queue_pos_command(
+            branch, action, username, {'shift_name': shift_name, 'shift_date': shift_date}, created_by,
+            replaces=('close_shift', 'open_shift'),
+        )
+        return JsonResponse({'status': 'ok', 'command': pos_command_public_payload(command)})
+
+    if action == 'cancel':
+        command = PosUserCommand.objects.filter(command_id=str(payload.get('command_id', '')), status='pending').first()
+        if command is None:
+            return JsonResponse({'status': 'error', 'message': 'That change is no longer waiting.'}, status=404)
+        wipe_pos_command_password(command)
+        command.status = 'cancelled'
+        command.error = f'Cancelled by {created_by}.'
+        command.completed_at = timezone.now()
+        command.save(update_fields=['payload', 'status', 'error', 'completed_at'])
+        return JsonResponse({'status': 'ok'})
+
+    return JsonResponse({'status': 'error', 'message': 'Unknown action.'}, status=400)
+
+
+@csrf_exempt
+def branch_pos_user_commands(request):
+    """Pending POS user and shift changes for one branch (the only place a password is sent)."""
+    if request.method != 'GET':
+        return JsonResponse({'status': 'error', 'message': 'Use GET method'}, status=405)
+    branch = str(request.GET.get('branch', '')).strip()
+    if not branch:
+        return JsonResponse({'status': 'error', 'message': 'Branch is required.'}, status=400)
+    denied = branch_key_error(request, branch)
+    if denied:
+        return denied
+    expire_pos_commands()
+    commands = []
+    for command in PosUserCommand.objects.filter(branch__iexact=branch, status='pending').order_by('created_at')[:50]:
+        try:
+            details = json.loads(command.payload or '{}')
+        except json.JSONDecodeError:
+            details = {}
+        commands.append({
+            'id': command.command_id,
+            'action': command.action,
+            'username': command.username,
+            'real_name': details.get('real_name', ''),
+            'is_admin': bool(details.get('is_admin')),
+            'is_supervisor': bool(details.get('is_supervisor')),
+            'password': details.get('password') or '',
+            'shift_name': details.get('shift_name', ''),
+            'shift_date': details.get('shift_date') or 0,
+            'requested_by': command.created_by,
+        })
+    response = JsonResponse({'status': 'ok', 'commands': commands})
+    response['Cache-Control'] = 'no-store'
+    return response
+
+
+@csrf_exempt
+def complete_branch_pos_user_command(request):
+    if request.method != 'POST':
+        return JsonResponse({'status': 'error', 'message': 'Use POST method'}, status=405)
+    try:
+        payload = json.loads(request.body or '{}')
+    except json.JSONDecodeError:
+        return JsonResponse({'status': 'error', 'message': 'Invalid JSON'}, status=400)
+    branch = str(payload.get('branch', '')).strip()
+    denied = branch_key_error(request, branch)
+    if denied:
+        return denied
+    command = PosUserCommand.objects.filter(command_id=str(payload.get('id', '')), branch__iexact=branch).first()
+    if command is None:
+        return JsonResponse({'status': 'error', 'message': 'Command not found for this branch.'}, status=404)
+    if command.status == 'pending':
+        wipe_pos_command_password(command)
+        command.status = 'completed' if payload.get('success') else 'failed'
+        command.error = str(payload.get('error', ''))[:2000]
+        command.completed_at = timezone.now()
+        command.save(update_fields=['payload', 'status', 'error', 'completed_at'])
+    return JsonResponse({'status': 'ok', 'command_status': command.status})
+
+
+@csrf_exempt
+@retry_on_database_lock
+def report_branch_pos_users(request):
+    """A branch reports its Quantum users (no passwords) and recent shifts."""
+    if request.method != 'POST':
+        return JsonResponse({'status': 'error', 'message': 'Use POST method'}, status=405)
+    try:
+        payload = json.loads(request.body or '{}')
+    except json.JSONDecodeError:
+        return JsonResponse({'status': 'error', 'message': 'Invalid JSON'}, status=400)
+    branch = str(payload.get('branch', '')).strip()
+    users = payload.get('users')
+    shifts = payload.get('shifts')
+    if not branch or not isinstance(users, list) or not isinstance(shifts, list):
+        return JsonResponse({'status': 'error', 'message': 'Branch, users and shifts lists are required.'}, status=400)
+    denied = branch_key_error(request, branch)
+    if denied:
+        return denied
+
+    user_rows = {}
+    for item in users:
+        if not isinstance(item, dict):
+            continue
+        username = str(item.get('username', '')).strip()[:100]
+        if not username:
+            continue
+        user_rows[username.lower()] = BranchPosUser(
+            branch=branch,
+            username=username,
+            real_name=str(item.get('real_name', '') or '').strip()[:255],
+            is_active=bool(item.get('is_active')),
+            is_admin=bool(item.get('is_admin')),
+            is_supervisor=bool(item.get('is_supervisor')),
+            user_branch=str(item.get('user_branch', '') or '').strip()[:255],
+            is_all_branches=bool(item.get('is_all_branches')),
+        )
+    shift_rows = []
+    for item in shifts[:2000]:
+        if not isinstance(item, dict):
+            continue
+        try:
+            shift_rows.append(BranchShift(
+                branch=branch,
+                username=str(item.get('username', '')).strip()[:100],
+                shift_name=str(item.get('shift_name', '') or '').strip()[:100],
+                shift_date=int(item.get('shift_date')),
+                start_time=int(item.get('start_time') or 0),
+                end_time=int(item.get('end_time') or 0),
+                is_closed=bool(item.get('is_closed')),
+            ))
+        except (TypeError, ValueError):
+            continue
+    with transaction.atomic():
+        BranchPosUser.objects.filter(branch__iexact=branch).delete()
+        BranchPosUser.objects.bulk_create(user_rows.values(), batch_size=500)
+        BranchShift.objects.filter(branch__iexact=branch).delete()
+        BranchShift.objects.bulk_create(shift_rows, batch_size=500)
+        report = BranchPosReport.objects.filter(branch__iexact=branch).first() or BranchPosReport(branch=branch)
+        report.save()
+    return JsonResponse({'status': 'ok', 'users': len(user_rows), 'shifts': len(shift_rows)})

@@ -1,0 +1,391 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Lora | Parent and child products</title>
+  <style>
+    :root { --ink:#182326; --muted:#6d7b7d; --line:#dbe3df; --paper:#f5f7f4; --white:#fff; --teal:#087f78; --teal-dark:#075d5a; --coral:#d95f4d; --amber:#9a6412; }
+    * { box-sizing:border-box; }
+    body { margin:0; color:var(--ink); background:var(--paper); font-family:Georgia,'Times New Roman',serif; }
+    .shell { min-height:100vh; background:radial-gradient(circle at 90% 0,#dceee7 0,transparent 34%),linear-gradient(135deg,#f8faf7 0,#edf3ef 100%); }
+    header, main { max-width:1200px; margin:auto; padding-left:28px; padding-right:28px; }
+    header { display:flex; justify-content:space-between; align-items:end; gap:24px; padding-top:40px; padding-bottom:28px; }
+    .eyebrow { margin:0 0 8px; color:var(--teal); font:700 12px/1.2 Arial,sans-serif; text-transform:uppercase; }
+    h1 { margin:0; font-size:42px; line-height:1; font-weight:500; }
+    h2 { margin:0 0 6px; font-size:22px; font-weight:500; }
+    .nav { display:flex; align-items:center; gap:16px; flex-wrap:wrap; justify-content:flex-end; }
+    .nav a, .logout-button { color:var(--teal-dark); font:700 12px Arial,sans-serif; text-decoration:none; text-transform:uppercase; }
+    .nav a:hover, .logout-button:hover { color:var(--coral); }
+    .nav a[aria-current] { color:var(--ink); }
+    .logout-form { display:inline; margin:0; }
+    .logout-button { padding:0; background:none; border:0; cursor:pointer; }
+    main { padding-bottom:48px; }
+    section { margin-bottom:34px; }
+    .sub { margin:0 0 18px; color:var(--muted); font:14px/1.5 Arial,sans-serif; max-width:760px; }
+    .card { padding:20px; background:var(--white); border:1px solid var(--line); border-radius:5px; }
+    .form-grid { display:grid; grid-template-columns:1fr 1fr 170px auto; gap:16px; align-items:start; }
+    label.field { display:block; color:#435153; font:700 11px Arial,sans-serif; text-transform:uppercase; }
+    .field-hint { display:block; margin-top:4px; color:var(--muted); font:400 12px Arial,sans-serif; text-transform:none; }
+    input[type=search], input[type=number] { width:100%; height:44px; margin-top:6px; padding:10px 12px; color:var(--ink); background:#fbfcfa; border:1px solid #cbd7d2; border-radius:3px; font:15px Georgia,serif; }
+    input:focus { border-color:var(--teal); outline:2px solid #d9efeb; }
+    .picker { position:relative; }
+    .results { position:absolute; z-index:5; left:0; right:0; max-height:280px; overflow:auto; margin:2px 0 0; padding:0; list-style:none; background:var(--white); border:1px solid #cbd7d2; border-radius:3px; box-shadow:0 8px 24px rgba(24,35,38,.12); }
+    .results:empty { display:none; }
+    .results button { display:block; width:100%; padding:9px 12px; text-align:left; background:none; border:0; border-bottom:1px solid var(--line); cursor:pointer; font:14px Arial,sans-serif; color:var(--ink); }
+    .results button:hover, .results button:focus { background:#eef6f3; outline:none; }
+    .results small { color:var(--muted); }
+    .chosen { min-height:20px; margin-top:6px; color:var(--teal-dark); font:700 13px Arial,sans-serif; }
+    .btn { height:44px; margin-top:20px; padding:0 18px; color:#fff; background:var(--teal); border:0; border-radius:3px; cursor:pointer; font:700 12px Arial,sans-serif; text-transform:uppercase; white-space:nowrap; }
+    .btn:hover { background:var(--teal-dark); }
+    .btn:disabled { background:#9fb5b1; cursor:default; }
+    .btn.small { height:30px; margin:0; padding:0 10px; font-size:10px; }
+    .btn.ghost { color:var(--teal-dark); background:none; border:1px solid #b9cdc7; }
+    .btn.ghost:hover { background:#eef6f3; }
+    .btn.danger { color:var(--coral); background:none; border:1px solid #efc6bf; }
+    .btn.danger:hover { background:#fbefec; }
+    .form-note { margin:14px 0 0; min-height:20px; color:var(--muted); font:13px Arial,sans-serif; }
+    .form-note.error { color:var(--coral); }
+    .form-note.ok { color:#17633f; }
+    .toolbar { display:flex; gap:14px; align-items:center; flex-wrap:wrap; margin-bottom:12px; }
+    .toolbar input[type=search] { flex:1; min-width:220px; margin:0; }
+    .toolbar label { display:inline-flex; gap:6px; align-items:center; color:#435153; font:700 11px Arial,sans-serif; text-transform:uppercase; cursor:pointer; }
+    .toolbar label input { accent-color:var(--teal); }
+    .status { color:var(--muted); font:13px Arial,sans-serif; }
+    .table-wrap { overflow:auto; background:var(--white); border:1px solid var(--line); border-radius:5px; }
+    table { width:100%; border-collapse:collapse; }
+    th { padding:12px 14px; color:var(--muted); border-bottom:1px solid var(--line); text-align:left; font:700 10px Arial,sans-serif; text-transform:uppercase; white-space:nowrap; }
+    td { padding:12px 14px; border-bottom:1px solid var(--line); font:14px Arial,sans-serif; vertical-align:top; }
+    tr:last-child td { border-bottom:0; }
+    .name { font:15px Georgia,serif; }
+    .pid { color:var(--muted); font:12px Arial,sans-serif; }
+    .qty { font:700 15px Arial,sans-serif; white-space:nowrap; }
+    .pill { display:inline-block; padding:3px 7px; border-radius:4px; font:700 10px Arial,sans-serif; text-transform:uppercase; white-space:nowrap; }
+    .pill.lora { background:#e3f0ef; color:var(--teal-dark); }
+    .pill.branch { background:#f6ecdc; color:var(--amber); }
+    .chips { display:flex; flex-wrap:wrap; gap:5px; max-width:420px; }
+    .chip { display:inline-flex; align-items:center; gap:4px; padding:3px 7px; border-radius:12px; font:12px Arial,sans-serif; white-space:nowrap; cursor:default; }
+    .chip.applied { background:#e3f3e9; color:#17633f; }
+    .chip.different { background:#fbe9d4; color:#8a4d07; }
+    .chip.missing { background:#f8e3df; color:#a23c2c; }
+    .chip.unknown { background:#eef2ef; color:#6d7b7d; }
+    .actions { display:flex; gap:6px; flex-wrap:wrap; }
+    .legend { display:flex; gap:12px; flex-wrap:wrap; margin:10px 0 0; color:var(--muted); font:12px Arial,sans-serif; }
+    .empty { padding:22px; color:var(--muted); font:14px Arial,sans-serif; }
+    @media (max-width:900px) {
+      .form-grid { grid-template-columns:1fr; }
+      .btn { margin-top:0; }
+    }
+    @media (max-width:700px) {
+      header { display:block; padding:26px 16px 22px; }
+      .nav { justify-content:flex-start; margin-top:18px; }
+      h1 { font-size:34px; }
+      main { padding:0 14px 32px; }
+    }
+  </style>
+</head>
+<body>
+<div class="shell">
+  <header>
+    <div><p class="eyebrow">Lora operations</p><h1>Parent and child products</h1></div>
+    <nav class="nav"><a href="/stock/">Main stock</a><a href="/products/case-links/" aria-current="page">Parent / child</a><a href="/stock/movements/history/">Product movements</a><a href="/stock/settings/">Settings</a><a href="/">Sale control</a><form method="post" action="/logout/" class="logout-form">{% csrf_token %}<button type="submit" class="logout-button">Sign out</button></form></nav>
+  </header>
+  <main>
+    <section>
+      <h2>Set a parent for a child product</h2>
+      <p class="sub">The parent is the case (for example a box of 24). The child is the single unit sold from it. Saving sends the link to every branch, where the POS writes it into Quantum, so you do not need to set it at each branch.</p>
+      <div class="card">
+        <form id="link-form" class="form-grid" autocomplete="off">
+          <div class="picker">
+            <label class="field" for="child-search">Child product (unit)</label>
+            <input id="child-search" type="search" placeholder="Search name, code, barcode or ID">
+            <ul id="child-results" class="results"></ul>
+            <div id="child-chosen" class="chosen"></div>
+          </div>
+          <div class="picker">
+            <label class="field" for="parent-search">Parent product (case)</label>
+            <input id="parent-search" type="search" placeholder="Search name, code, barcode or ID">
+            <ul id="parent-results" class="results"></ul>
+            <div id="parent-chosen" class="chosen"></div>
+          </div>
+          <div>
+            <label class="field" for="case-qty">Units in one parent<span class="field-hint">How many children make one case</span></label>
+            <input id="case-qty" type="number" min="1" step="1" inputmode="numeric">
+          </div>
+          <div style="display:flex; gap:8px; align-items:start;">
+            <button id="save-button" class="btn" type="submit">Save for all branches</button>
+            <button id="clear-button" class="btn ghost" type="button">Clear</button>
+          </div>
+        </form>
+        <p id="form-note" class="form-note" role="status"></p>
+      </div>
+    </section>
+
+    <section>
+      <h2>Already set</h2>
+      <p class="sub">Every link set here, plus links already set directly in a branch's Quantum. Each branch reports what its POS has every few minutes.</p>
+      <div class="toolbar">
+        <input id="link-filter" type="search" placeholder="Filter by product name or ID" aria-label="Filter links">
+        <label><input id="problems-only" type="checkbox"> Only not applied everywhere</label>
+        <span id="list-status" class="status" role="status">Loading...</span>
+      </div>
+      <div id="link-table" class="table-wrap"><p class="empty">Loading...</p></div>
+      <div class="legend">
+        <span class="chip applied">✓ Applied</span>
+        <span class="chip different">≠ Different in branch</span>
+        <span class="chip missing">✗ Not set in branch</span>
+        <span class="chip unknown">? Branch has not reported yet</span>
+      </div>
+    </section>
+  </main>
+</div>
+<script>
+  const csrfToken = document.querySelector('[name=csrfmiddlewaretoken]').value;
+  const form = document.querySelector('#link-form');
+  const note = document.querySelector('#form-note');
+  const caseQtyInput = document.querySelector('#case-qty');
+  const saveButton = document.querySelector('#save-button');
+  const table = document.querySelector('#link-table');
+  const listStatus = document.querySelector('#list-status');
+  const filterInput = document.querySelector('#link-filter');
+  const problemsOnly = document.querySelector('#problems-only');
+  let links = [];
+  let branches = [];
+
+  function escapeHtml(value) {
+    return String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
+  }
+
+  function setNote(message, kind = '') {
+    note.textContent = message;
+    note.className = `form-note ${kind}`;
+  }
+
+  function productLabel(product) {
+    return `${product.product_name || 'Unnamed product'} (#${product.product_id})`;
+  }
+
+  function makePicker(prefix) {
+    const input = document.querySelector(`#${prefix}-search`);
+    const results = document.querySelector(`#${prefix}-results`);
+    const chosen = document.querySelector(`#${prefix}-chosen`);
+    let timer = null;
+    let requestId = 0;
+    const picker = {
+      value: null,
+      set(product) {
+        picker.value = product;
+        results.innerHTML = '';
+        input.value = product ? product.product_name || '' : '';
+        chosen.textContent = product ? `Selected: ${productLabel(product)}` : '';
+        if (prefix === 'child' && product) showExistingLink(product.product_id);
+        if (prefix === 'parent' && product) suggestParentQty(product.product_id);
+      },
+    };
+    input.addEventListener('input', () => {
+      picker.value = null;
+      chosen.textContent = '';
+      clearTimeout(timer);
+      const query = input.value.trim();
+      if (!query) { results.innerHTML = ''; return; }
+      timer = setTimeout(async () => {
+        const current = ++requestId;
+        try {
+          const response = await fetch(`/api/products/case-links/?q=${encodeURIComponent(query)}&_=${Date.now()}`, { cache: 'no-store' });
+          const data = await response.json();
+          if (current !== requestId) return;
+          const products = data.products || [];
+          results.innerHTML = products.length
+            ? products.map((product, index) => `<li><button type="button" data-index="${index}">${escapeHtml(product.product_name)} <small>#${product.product_id}${product.product_code ? ' · ' + escapeHtml(product.product_code) : ''}</small></button></li>`).join('')
+            : '<li><button type="button" disabled>No products found</button></li>';
+          results.onclick = event => {
+            const button = event.target.closest('button[data-index]');
+            if (button) picker.set(products[Number(button.dataset.index)]);
+          };
+        } catch (error) {
+          results.innerHTML = '<li><button type="button" disabled>Search failed</button></li>';
+        }
+      }, 250);
+    });
+    input.addEventListener('keydown', event => {
+      if (event.key === 'Escape') results.innerHTML = '';
+    });
+    document.addEventListener('click', event => {
+      if (!event.target.closest(`#${prefix}-search, #${prefix}-results`)) results.innerHTML = '';
+    });
+    return picker;
+  }
+
+  const childPicker = makePicker('child');
+  const parentPicker = makePicker('parent');
+
+  function showExistingLink(childId) {
+    const link = links.find(item => item.child_product_id === childId && item.source === 'lora');
+    if (link) {
+      parentPicker.set({ product_id: link.parent_product_id, product_name: link.parent_name });
+      caseQtyInput.value = link.case_qty;
+      setNote(`This child already has a parent: ${link.parent_name} (#${link.parent_product_id}), ${link.case_qty} per case. Change it and save to update every branch.`);
+    } else {
+      setNote('');
+    }
+  }
+
+  function suggestParentQty(parentId) {
+    if (caseQtyInput.value) return;
+    const sibling = links.find(item => item.parent_product_id === parentId && item.case_qty > 0);
+    if (sibling) caseQtyInput.value = sibling.case_qty;
+  }
+
+  function clearForm() {
+    childPicker.set(null);
+    parentPicker.set(null);
+    caseQtyInput.value = '';
+    setNote('');
+  }
+
+  form.addEventListener('submit', async event => {
+    event.preventDefault();
+    const child = childPicker.value;
+    const parent = parentPicker.value;
+    const caseQty = Number(caseQtyInput.value);
+    if (!child) return setNote('Choose the child product from the search list.', 'error');
+    if (!parent) return setNote('Choose the parent product from the search list.', 'error');
+    if (child.product_id === parent.product_id) return setNote('A product cannot be its own parent.', 'error');
+    if (!Number.isInteger(caseQty) || caseQty < 1) return setNote('Enter how many units are in one parent (a whole number, 1 or more).', 'error');
+    await saveLink({
+      child_product_id: child.product_id, child_name: child.product_name,
+      parent_product_id: parent.product_id, parent_name: parent.product_name,
+      case_qty: caseQty,
+    });
+  });
+
+  async function saveLink(body) {
+    saveButton.disabled = true;
+    setNote('Saving...');
+    try {
+      const data = await post({ action: 'set', ...body });
+      const extra = data.siblings_updated ? ` ${data.siblings_updated} other child product(s) of this parent now use the same case quantity.` : '';
+      setNote(`Saved: ${data.link.child_name} → ${data.link.parent_name}, ${data.link.case_qty} per case. Branches apply it on their next sync.${extra}`, 'ok');
+      childPicker.set(null);
+      parentPicker.set(null);
+      caseQtyInput.value = '';
+      note.className = 'form-note ok';
+      await load();
+    } catch (error) {
+      setNote(error.message, 'error');
+    } finally {
+      saveButton.disabled = false;
+    }
+  }
+
+  async function post(body) {
+    const response = await fetch('/api/products/case-links/', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-CSRFToken': csrfToken },
+      body: JSON.stringify(body),
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.message || 'Save failed.');
+    return data;
+  }
+
+  function chipFor(link, branch) {
+    const result = link.branches[branch.name];
+    if (!result) return `<span class="chip unknown" title="${escapeHtml(branch.name)} has not reported its products yet">? ${escapeHtml(branch.name)}</span>`;
+    if (result.state === 'applied') return `<span class="chip applied" title="Applied in ${escapeHtml(branch.name)}">✓ ${escapeHtml(branch.name)}</span>`;
+    if (result.state === 'missing') return `<span class="chip missing" title="Not set in ${escapeHtml(branch.name)}">✗ ${escapeHtml(branch.name)}</span>`;
+    const parentText = result.parent_product_id ? `parent #${result.parent_product_id}` : 'no parent';
+    return `<span class="chip different" title="${escapeHtml(branch.name)} has ${parentText}, ${result.case_qty} per case">≠ ${escapeHtml(branch.name)}</span>`;
+  }
+
+  function isComplete(link) {
+    return branches.every(branch => link.branches[branch.name]?.state === 'applied');
+  }
+
+  function render() {
+    const query = filterInput.value.trim().toLowerCase();
+    const rows = links.filter(link => {
+      if (problemsOnly.checked && isComplete(link)) return false;
+      if (!query) return true;
+      return [link.child_name, link.parent_name, link.child_product_id, link.parent_product_id].some(value => String(value ?? '').toLowerCase().includes(query));
+    });
+    const fromLora = links.filter(link => link.source === 'lora').length;
+    const reported = branches.filter(branch => branch.reported).length;
+    listStatus.textContent = `${links.length} link(s): ${fromLora} set in Lora, ${links.length - fromLora} found only in branches. ${reported} of ${branches.length} branch(es) have reported.`;
+    if (!rows.length) {
+      table.innerHTML = `<p class="empty">${links.length ? 'No links match your filter.' : 'No parent and child products are set yet.'}</p>`;
+      return;
+    }
+    table.innerHTML = `<table><thead><tr><th>Parent (case)</th><th>Child (unit)</th><th>Per case</th><th>Set in</th><th>Branches</th><th></th></tr></thead><tbody>${rows.map(link => `
+      <tr>
+        <td><div class="name">${escapeHtml(link.parent_name || 'Unknown product')}</div><div class="pid">#${link.parent_product_id}</div></td>
+        <td><div class="name">${escapeHtml(link.child_name || 'Unknown product')}</div><div class="pid">#${link.child_product_id}</div></td>
+        <td class="qty">${link.case_qty}</td>
+        <td>${link.source === 'lora'
+          ? `<span class="pill lora">Lora</span>${link.updated_by ? `<div class="pid">by ${escapeHtml(link.updated_by)}</div>` : ''}`
+          : '<span class="pill branch">Branch only</span>'}</td>
+        <td><div class="chips">${branches.map(branch => chipFor(link, branch)).join('')}</div></td>
+        <td><div class="actions">
+          ${link.source === 'lora'
+            ? `<button class="btn small ghost" data-edit="${link.child_product_id}">Edit</button>`
+            : `<button class="btn small" data-adopt="${link.child_product_id}" title="Send this link to every branch">Apply to all</button>`}
+          <button class="btn small danger" data-remove="${link.child_product_id}">Remove</button>
+        </div></td>
+      </tr>`).join('')}</tbody></table>`;
+  }
+
+  table.addEventListener('click', async event => {
+    const button = event.target.closest('button');
+    if (!button) return;
+    const childId = Number(button.dataset.edit || button.dataset.adopt || button.dataset.remove);
+    const link = links.find(item => item.child_product_id === childId);
+    if (!link) return;
+    if (button.dataset.edit) {
+      childPicker.set({ product_id: link.child_product_id, product_name: link.child_name });
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      caseQtyInput.focus();
+      return;
+    }
+    if (button.dataset.adopt) {
+      if (!confirm(`Apply ${link.child_name} → ${link.parent_name} (${link.case_qty} per case) to every branch?`)) return;
+      await saveLink({
+        child_product_id: link.child_product_id, child_name: link.child_name,
+        parent_product_id: link.parent_product_id, parent_name: link.parent_name,
+        case_qty: link.case_qty,
+      });
+      return;
+    }
+    if (!confirm(`Remove the parent from ${link.child_name} in every branch? The parent product stays marked as a case.`)) return;
+    button.disabled = true;
+    try {
+      await post({ action: 'remove', child_product_id: childId });
+      setNote(`Removed the parent from ${link.child_name}. Branches clear it on their next sync.`, 'ok');
+      await load();
+    } catch (error) {
+      button.disabled = false;
+      setNote(error.message, 'error');
+    }
+  });
+
+  async function load() {
+    try {
+      const response = await fetch(`/api/products/case-links/?_=${Date.now()}`, { cache: 'no-store' });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.message || 'Could not load links.');
+      links = data.links || [];
+      branches = data.branches || [];
+      render();
+    } catch (error) {
+      listStatus.textContent = error.message;
+      table.innerHTML = '<p class="empty">Links unavailable.</p>';
+    }
+  }
+
+  document.querySelector('#clear-button').addEventListener('click', clearForm);
+  filterInput.addEventListener('input', render);
+  problemsOnly.addEventListener('change', render);
+  load();
+  setInterval(load, 60000);
+</script>
+</body>
+</html>

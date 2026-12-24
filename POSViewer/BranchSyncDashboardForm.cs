@@ -3,6 +3,7 @@ using System.Data.SqlClient;
 using System.Globalization;
 using System.Net;
 using System.Net.Http.Json;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 
@@ -25,6 +26,10 @@ public sealed class BranchSyncDashboardForm : Form
     private readonly SemaphoreSlim _syncGate = new(1, 1);
     private readonly Dictionary<int, (decimal Balance, decimal Sold, decimal Received, string Date, string Name, decimal Cost, decimal MovementBalance)> _publishedStockStates = new();
     private DateTimeOffset? _sharedProductCatalogSince;
+    private DateTimeOffset? _caseLinksSince;
+    private DateTimeOffset? _caseSettingsReportedAt;
+    private bool _caseColumnsMissingLogged;
+    private DateTimeOffset? _posUsersReportedAt;
     private string? _publishedStockSnapshotBranch;
 
     public BranchSyncDashboardForm(ConnectionSettings settings, ConnectionForm connectionForm)
@@ -168,6 +173,10 @@ public sealed class BranchSyncDashboardForm : Form
                 AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate | DecompressionMethods.Brotli,
             }) { Timeout = TimeSpan.FromMinutes(3) };
             var branchName = await GetBranchNameAsync();
+            if (!string.IsNullOrWhiteSpace(_settings.BranchKey))
+            {
+                client.DefaultRequestHeaders.Add("X-Lora-Branch-Key", _settings.BranchKey.Trim());
+            }
             await RefreshBranchCompanyIdAsync(branchName);
 
             try
@@ -195,6 +204,13 @@ public sealed class BranchSyncDashboardForm : Form
             {
                 await ApplySharedProductCatalogAsync(client, branchName);
             }
+
+            if (!_caseLinksSince.HasValue || DateTimeOffset.UtcNow - _caseLinksSince.Value >= TimeSpan.FromMinutes(1))
+            {
+                await SyncProductCaseLinksAsync(client, branchName);
+            }
+
+            await SyncPosUsersAsync(client, branchName);
             
             // Poll for pending deletions specific to this branch
             var branchFilter = $"?branch={Uri.EscapeDataString(branchName)}&live=1";
@@ -706,6 +722,542 @@ public sealed class BranchSyncDashboardForm : Form
         public decimal selling_price { get; set; }
         public decimal tax_rate { get; set; }
         public decimal? cost_price { get; set; }
+    }
+
+    // Parent (case) / child product links set on the Lora "Parent and child products" page.
+    // Written into the same Quantum Products columns its Case Settings screen uses:
+    // IsCase 0 = child, 1 = case (parent), 2 = both; CaseQty = units in one case (on the parent);
+    // CaseParentProductID = the parent, on the child.
+    private async Task SyncProductCaseLinksAsync(HttpClient client, string branchName)
+    {
+        try
+        {
+            using var connection = new SqlConnection(_settings.BuildConnectionString());
+            await connection.OpenAsync();
+            using (var columnsCommand = new SqlCommand(@"
+                SELECT CASE WHEN COL_LENGTH('dbo.Products', 'IsCase') IS NOT NULL
+                    AND COL_LENGTH('dbo.Products', 'CaseQty') IS NOT NULL
+                    AND COL_LENGTH('dbo.Products', 'CaseParentProductID') IS NOT NULL THEN 1 ELSE 0 END;", connection))
+            {
+                if (Convert.ToInt32(await columnsCommand.ExecuteScalarAsync(), CultureInfo.InvariantCulture) != 1)
+                {
+                    if (!MarkCaseColumnsMissingLogged())
+                    {
+                        _syncQueueListBox.Items.Insert(0, $"[{DateTime.Now:HH:mm:ss}] WARNING: [CASE] This Quantum database has no IsCase/CaseQty/CaseParentProductID columns; parent/child links are skipped.");
+                    }
+                    _caseLinksSince = DateTimeOffset.UtcNow;
+                    return;
+                }
+            }
+
+            var syncStartedAt = DateTimeOffset.UtcNow;
+            var linksUrl = $"{_settings.GetApiBaseUrl()}/api/products/case-links/branch/";
+            if (_caseLinksSince.HasValue)
+            {
+                linksUrl += $"?since={Uri.EscapeDataString(_caseLinksSince.Value.ToString("O", CultureInfo.InvariantCulture))}";
+            }
+
+            using var response = await client.GetAsync(linksUrl);
+            if (!response.IsSuccessStatusCode)
+            {
+                _syncQueueListBox.Items.Insert(0, $"[{DateTime.Now:HH:mm:ss}] WARNING: [CASE] Parent/child link request failed: {response.StatusCode}");
+                return;
+            }
+
+            var payload = await response.Content.ReadFromJsonAsync<ProductCaseLinksResponse>();
+            var links = payload?.links ?? new List<ProductCaseLink>();
+            var applied = 0;
+            var removed = 0;
+            foreach (var link in links)
+            {
+                if (link.child_product_id <= 0)
+                {
+                    continue;
+                }
+
+                using var transaction = connection.BeginTransaction();
+                if (link.removed || link.parent_product_id <= 0)
+                {
+                    using var clearCommand = new SqlCommand(@"
+                        UPDATE [dbo].[Products]
+                        SET CaseParentProductID = 0,
+                            IsCase = CASE WHEN ISNULL(IsCase, 0) = 2 THEN 1 ELSE ISNULL(IsCase, 0) END
+                        WHERE ProductID = @childId AND ISNULL(CaseParentProductID, 0) <> 0;", connection, transaction)
+                    {
+                        CommandTimeout = BranchSqlCommandTimeoutSeconds
+                    };
+                    clearCommand.Parameters.AddWithValue("@childId", link.child_product_id);
+                    removed += await clearCommand.ExecuteNonQueryAsync();
+                    transaction.Commit();
+                    continue;
+                }
+
+                using (var childCommand = new SqlCommand(@"
+                    UPDATE [dbo].[Products]
+                    SET CaseParentProductID = @parentId,
+                        IsCase = CASE WHEN ISNULL(IsCase, 0) IN (1, 2) THEN 2 ELSE 0 END
+                    WHERE ProductID = @childId;", connection, transaction)
+                {
+                    CommandTimeout = BranchSqlCommandTimeoutSeconds
+                })
+                {
+                    childCommand.Parameters.AddWithValue("@childId", link.child_product_id);
+                    childCommand.Parameters.AddWithValue("@parentId", link.parent_product_id);
+                    await childCommand.ExecuteNonQueryAsync();
+                }
+
+                using (var parentCommand = new SqlCommand(@"
+                    UPDATE [dbo].[Products]
+                    SET CaseQty = @caseQty,
+                        IsCase = CASE WHEN ISNULL(IsCase, 0) = 2 OR ISNULL(CaseParentProductID, 0) > 0 THEN 2 ELSE 1 END
+                    WHERE ProductID = @parentId;", connection, transaction)
+                {
+                    CommandTimeout = BranchSqlCommandTimeoutSeconds
+                })
+                {
+                    parentCommand.Parameters.AddWithValue("@parentId", link.parent_product_id);
+                    parentCommand.Parameters.AddWithValue("@caseQty", link.case_qty);
+                    await parentCommand.ExecuteNonQueryAsync();
+                }
+
+                transaction.Commit();
+                applied++;
+            }
+
+            if (applied > 0 || removed > 0)
+            {
+                _syncQueueListBox.Items.Insert(0, $"[{DateTime.Now:HH:mm:ss}] ✓ [CASE] Applied {applied} parent/child link(s) and cleared {removed} for {branchName}.");
+            }
+
+            _caseLinksSince = syncStartedAt;
+            if (applied > 0 || removed > 0 || !_caseSettingsReportedAt.HasValue
+                || DateTimeOffset.UtcNow - _caseSettingsReportedAt.Value >= TimeSpan.FromMinutes(5))
+            {
+                await ReportProductCaseSettingsAsync(client, connection, branchName);
+            }
+        }
+        catch (Exception ex)
+        {
+            _syncQueueListBox.Items.Insert(0, $"[{DateTime.Now:HH:mm:ss}] WARNING: [CASE] Parent/child link sync failed: {ex.Message}");
+        }
+    }
+
+    private bool MarkCaseColumnsMissingLogged()
+    {
+        var alreadyLogged = _caseColumnsMissingLogged;
+        _caseColumnsMissingLogged = true;
+        return alreadyLogged;
+    }
+
+    private async Task ReportProductCaseSettingsAsync(HttpClient client, SqlConnection connection, string branchName)
+    {
+        var products = new List<object>();
+        using (var command = new SqlCommand(@"
+            SELECT ProductID, ProductDesc, ISNULL(IsCase, 0) AS IsCase, ISNULL(CaseQty, 0) AS CaseQty,
+                   ISNULL(CaseParentProductID, 0) AS CaseParentProductID
+            FROM [dbo].[Products]
+            WHERE ISNULL(IsCase, 0) <> 0 OR ISNULL(CaseParentProductID, 0) <> 0;", connection)
+        {
+            CommandTimeout = BranchSqlCommandTimeoutSeconds
+        })
+        using (var reader = await command.ExecuteReaderAsync())
+        {
+            while (await reader.ReadAsync())
+            {
+                products.Add(new
+                {
+                    product_id = Convert.ToInt32(reader["ProductID"], CultureInfo.InvariantCulture),
+                    product_name = reader["ProductDesc"] is DBNull ? string.Empty : Convert.ToString(reader["ProductDesc"], CultureInfo.InvariantCulture)?.Trim(),
+                    is_case = Convert.ToInt32(Convert.ToDecimal(reader["IsCase"], CultureInfo.InvariantCulture)),
+                    case_qty = Convert.ToInt32(Math.Round(Convert.ToDecimal(reader["CaseQty"], CultureInfo.InvariantCulture))),
+                    parent_product_id = Convert.ToInt32(Convert.ToDecimal(reader["CaseParentProductID"], CultureInfo.InvariantCulture)),
+                });
+            }
+        }
+
+        var json = JsonSerializer.Serialize(new { branch = branchName, products });
+        using var content = new StringContent(json, Encoding.UTF8, "application/json");
+        using var response = await client.PostAsync($"{_settings.GetApiBaseUrl()}/api/products/case-links/report/", content);
+        if (!response.IsSuccessStatusCode)
+        {
+            _syncQueueListBox.Items.Insert(0, $"[{DateTime.Now:HH:mm:ss}] WARNING: [CASE] Reporting parent/child settings failed: {(int)response.StatusCode}");
+            return;
+        }
+
+        _caseSettingsReportedAt = DateTimeOffset.UtcNow;
+    }
+
+    private sealed class ProductCaseLinksResponse
+    {
+        public List<ProductCaseLink>? links { get; set; }
+    }
+
+    private sealed class ProductCaseLink
+    {
+        public int child_product_id { get; set; }
+        public int parent_product_id { get; set; }
+        public int case_qty { get; set; }
+        public bool removed { get; set; }
+    }
+
+    // POS users and shifts managed from the Lora "POS users and shifts" page. Uses the same
+    // stored procedures and password encryption as Quantum's own Users and shift screens.
+    private async Task SyncPosUsersAsync(HttpClient client, string branchName)
+    {
+        try
+        {
+            var apiBaseUrl = _settings.GetApiBaseUrl();
+            if (string.IsNullOrWhiteSpace(_settings.BranchKey))
+            {
+                if (!_posUsersReportedAt.HasValue || DateTimeOffset.UtcNow - _posUsersReportedAt.Value >= TimeSpan.FromMinutes(10))
+                {
+                    _syncQueueListBox.Items.Insert(0, $"[{DateTime.Now:HH:mm:ss}] WARNING: [USERS] No branch key. Create one on the Lora Settings page and enter it in Connection Settings to manage POS users from Lora.");
+                    _posUsersReportedAt = DateTimeOffset.UtcNow;
+                }
+                return;
+            }
+
+            using var response = await client.GetAsync($"{apiBaseUrl}/api/pos-users/branch/?branch={Uri.EscapeDataString(branchName)}");
+            if (response.StatusCode == HttpStatusCode.Forbidden)
+            {
+                _syncQueueListBox.Items.Insert(0, $"[{DateTime.Now:HH:mm:ss}] WARNING: [USERS] Lora refused the branch key for {branchName}. Check the Branch key in Connection Settings.");
+                return;
+            }
+            if (!response.IsSuccessStatusCode)
+            {
+                _syncQueueListBox.Items.Insert(0, $"[{DateTime.Now:HH:mm:ss}] WARNING: [USERS] POS user command request failed: {response.StatusCode}");
+                return;
+            }
+
+            var payload = await response.Content.ReadFromJsonAsync<PosUserCommandsResponse>();
+            var commands = payload?.commands ?? new List<PosUserCommand>();
+            using var connection = new SqlConnection(_settings.BuildConnectionString());
+            await connection.OpenAsync();
+            if (commands.Count > 0)
+            {
+                var coid = await GetQuantumCompanyIdAsync(connection);
+                foreach (var command in commands)
+                {
+                    string? error = null;
+                    try
+                    {
+                        error = await ApplyPosUserCommandAsync(connection, command, branchName, coid);
+                    }
+                    catch (Exception ex)
+                    {
+                        error = ex.Message;
+                    }
+
+                    _syncQueueListBox.Items.Insert(0, error is null
+                        ? $"[{DateTime.Now:HH:mm:ss}] ✓ [USERS] {command.action} for {command.username} applied."
+                        : $"[{DateTime.Now:HH:mm:ss}] ✗ [USERS] {command.action} for {command.username} failed: {error}");
+                    var result = JsonSerializer.Serialize(new { branch = branchName, id = command.id, success = error is null, error = error ?? string.Empty });
+                    using var resultContent = new StringContent(result, Encoding.UTF8, "application/json");
+                    using var _ = await client.PostAsync($"{apiBaseUrl}/api/pos-users/branch/complete/", resultContent);
+                }
+            }
+
+            if (commands.Count > 0 || !_posUsersReportedAt.HasValue
+                || DateTimeOffset.UtcNow - _posUsersReportedAt.Value >= TimeSpan.FromMinutes(2))
+            {
+                await ReportPosUsersAsync(client, connection, branchName);
+            }
+        }
+        catch (Exception ex)
+        {
+            _syncQueueListBox.Items.Insert(0, $"[{DateTime.Now:HH:mm:ss}] WARNING: [USERS] POS user sync failed: {ex.Message}");
+        }
+    }
+
+    private static async Task<int> GetQuantumCompanyIdAsync(SqlConnection connection)
+    {
+        using var command = new SqlCommand(
+            "SELECT TOP 1 coid FROM [dbo].[Users] WHERE coid IS NOT NULL GROUP BY coid ORDER BY COUNT(*) DESC;",
+            connection);
+        var value = await command.ExecuteScalarAsync();
+        return value is null || value is DBNull ? BranchCompanyId : Convert.ToInt32(value, CultureInfo.InvariantCulture);
+    }
+
+    // Same as Quantum PublicFunctions.Encrypt: AES key and IV from PBKDF2 of "gRACE{coid}gLORY".
+    private static string EncryptQuantumPassword(string clearText, int coid)
+    {
+        var salt = new byte[] { 73, 118, 97, 110, 32, 77, 101, 100, 118, 101, 100, 101, 118 };
+        using var derive = new Rfc2898DeriveBytes("gRACE" + coid.ToString(CultureInfo.InvariantCulture) + "gLORY", salt, 1000, HashAlgorithmName.SHA1);
+        using var aes = Aes.Create();
+        aes.Key = derive.GetBytes(32);
+        aes.IV = derive.GetBytes(16);
+        var bytes = Encoding.Unicode.GetBytes(clearText);
+        using var memory = new MemoryStream();
+        using (var crypto = new CryptoStream(memory, aes.CreateEncryptor(), CryptoStreamMode.Write))
+        {
+            crypto.Write(bytes, 0, bytes.Length);
+        }
+        return Convert.ToBase64String(memory.ToArray());
+    }
+
+    private static SqlCommand StoredProcedure(SqlConnection connection, string name)
+    {
+        return new SqlCommand(name, connection)
+        {
+            CommandType = CommandType.StoredProcedure,
+            CommandTimeout = BranchSqlCommandTimeoutSeconds
+        };
+    }
+
+    // Returns null on success, otherwise the reason it could not be applied.
+    private static async Task<string?> ApplyPosUserCommandAsync(SqlConnection connection, PosUserCommand command, string branchName, int coid)
+    {
+        var username = command.username?.Trim() ?? string.Empty;
+        if (username.Length == 0)
+        {
+            return "No username.";
+        }
+
+        var doneBy = $"Lora:{command.requested_by}";
+        if (doneBy.Length > 50)
+        {
+            doneBy = doneBy[..50];
+        }
+        var today = Convert.ToInt32(DateTime.Today.ToString("yyyyMMdd", CultureInfo.InvariantCulture), CultureInfo.InvariantCulture);
+
+        bool userExists;
+        using (var existsCommand = new SqlCommand("SELECT COUNT(*) FROM [dbo].[Users] WHERE Username = @username;", connection))
+        {
+            existsCommand.Parameters.AddWithValue("@username", username);
+            userExists = Convert.ToInt32(await existsCommand.ExecuteScalarAsync(), CultureInfo.InvariantCulture) > 0;
+        }
+
+        switch (command.action)
+        {
+            case "save_user":
+                if (!userExists)
+                {
+                    if (string.IsNullOrEmpty(command.password))
+                    {
+                        return "The user does not exist here yet, so a password is needed.";
+                    }
+
+                    using (var save = StoredProcedure(connection, "SaveCredentials"))
+                    {
+                        save.Parameters.AddWithValue("username", username);
+                        save.Parameters.AddWithValue("pwd", EncryptQuantumPassword(command.password, coid));
+                        save.Parameters.AddWithValue("isadmin", command.is_admin);
+                        save.Parameters.AddWithValue("coid", coid);
+                        save.Parameters.AddWithValue("issup", command.is_supervisor);
+                        save.Parameters.AddWithValue("branch", branchName);
+                        save.Parameters.AddWithValue("isallbranches", false);
+                        save.Parameters.AddWithValue("realname", command.real_name ?? string.Empty);
+                        save.Parameters.AddWithValue("datecreated", today);
+                        save.Parameters.AddWithValue("createdby", doneBy);
+                        await save.ExecuteNonQueryAsync();
+                    }
+                    return null;
+                }
+
+                using (var update = new SqlCommand(@"
+                    UPDATE [dbo].[Users]
+                    SET IsActive = 1, DeactivatedDate = 0, DeactivatedBy = @doneBy,
+                        IsAdmin = @isAdmin, IsSup = @isSup,
+                        RealName = CASE WHEN @realName = '' THEN RealName ELSE @realName END
+                    WHERE Username = @username;", connection))
+                {
+                    update.Parameters.AddWithValue("@doneBy", doneBy);
+                    update.Parameters.AddWithValue("@isAdmin", command.is_admin);
+                    update.Parameters.AddWithValue("@isSup", command.is_supervisor);
+                    update.Parameters.AddWithValue("@realName", command.real_name ?? string.Empty);
+                    update.Parameters.AddWithValue("@username", username);
+                    await update.ExecuteNonQueryAsync();
+                }
+
+                if (!string.IsNullOrEmpty(command.password))
+                {
+                    await UpdateQuantumPasswordAsync(connection, username, command.password, coid);
+                }
+                return null;
+
+            case "set_password":
+                if (!userExists)
+                {
+                    return "The user does not exist at this branch.";
+                }
+                if (string.IsNullOrEmpty(command.password))
+                {
+                    return "No password was sent.";
+                }
+                await UpdateQuantumPasswordAsync(connection, username, command.password, coid);
+                return null;
+
+            case "deactivate_user":
+                if (!userExists)
+                {
+                    return null;
+                }
+                using (var deactivate = StoredProcedure(connection, "UserDeactivate"))
+                {
+                    deactivate.Parameters.AddWithValue("username", username);
+                    deactivate.Parameters.AddWithValue("datedeactivated", today);
+                    deactivate.Parameters.AddWithValue("deactivatedby", doneBy);
+                    deactivate.Parameters.AddWithValue("coid", coid);
+                    await deactivate.ExecuteNonQueryAsync();
+                }
+                return null;
+
+            case "close_shift":
+                using (var close = StoredProcedure(connection, "CloseShift"))
+                {
+                    close.Parameters.AddWithValue("coid", coid);
+                    close.Parameters.AddWithValue("shiftdate", command.shift_date);
+                    close.Parameters.AddWithValue("shiftuser", username);
+                    close.Parameters.AddWithValue("shiftname", command.shift_name ?? string.Empty);
+                    close.Parameters.AddWithValue("endtime", Convert.ToInt32(DateTime.Now.ToString("HHmm", CultureInfo.InvariantCulture), CultureInfo.InvariantCulture));
+                    await close.ExecuteNonQueryAsync();
+                }
+                return null;
+
+            case "open_shift":
+                using (var open = StoredProcedure(connection, "OpenShift"))
+                {
+                    open.Parameters.AddWithValue("coid", coid);
+                    open.Parameters.AddWithValue("shiftdate", command.shift_date);
+                    open.Parameters.AddWithValue("shiftuser", username);
+                    open.Parameters.AddWithValue("shiftname", command.shift_name ?? string.Empty);
+                    await open.ExecuteNonQueryAsync();
+                }
+                return null;
+
+            default:
+                return $"Unknown action {command.action}.";
+        }
+    }
+
+    private static async Task UpdateQuantumPasswordAsync(SqlConnection connection, string username, string password, int coid)
+    {
+        using var update = StoredProcedure(connection, "UpdateCredentials");
+        update.Parameters.AddWithValue("username", username);
+        update.Parameters.AddWithValue("pwd", EncryptQuantumPassword(password, coid));
+        update.Parameters.AddWithValue("coid", coid);
+        await update.ExecuteNonQueryAsync();
+    }
+
+    private async Task ReportPosUsersAsync(HttpClient client, SqlConnection connection, string branchName)
+    {
+        var users = new List<object>();
+        using (var command = new SqlCommand("SELECT * FROM [dbo].[Users];", connection) { CommandTimeout = BranchSqlCommandTimeoutSeconds })
+        using (var reader = await command.ExecuteReaderAsync())
+        {
+            var columns = Enumerable.Range(0, reader.FieldCount).Select(reader.GetName).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            while (await reader.ReadAsync())
+            {
+                var username = ReadText(reader, columns, "Username");
+                if (string.IsNullOrWhiteSpace(username))
+                {
+                    continue;
+                }
+                users.Add(new
+                {
+                    username = username.Trim(),
+                    real_name = ReadText(reader, columns, "RealName"),
+                    is_active = !columns.Contains("IsActive") || ReadFlag(reader, columns, "IsActive"),
+                    is_admin = ReadFlag(reader, columns, "IsAdmin"),
+                    is_supervisor = ReadFlag(reader, columns, "IsSup"),
+                    user_branch = ReadText(reader, columns, "Branch"),
+                    is_all_branches = ReadFlag(reader, columns, "IsAllBranches"),
+                });
+            }
+        }
+
+        var shifts = new List<object>();
+        var since = Convert.ToInt32(DateTime.Today.AddDays(-6).ToString("yyyyMMdd", CultureInfo.InvariantCulture), CultureInfo.InvariantCulture);
+        using (var command = new SqlCommand(@"
+            IF OBJECT_ID('dbo.ShiftDetail') IS NOT NULL
+                SELECT TOP 2000 ShiftDate, ShiftUser, ShiftName, StartTime, EndTime, IsClosed
+                FROM [dbo].[ShiftDetail]
+                WHERE ShiftDate >= @since
+                ORDER BY ShiftDate DESC, StartTime DESC;", connection) { CommandTimeout = BranchSqlCommandTimeoutSeconds })
+        {
+            command.Parameters.AddWithValue("@since", since);
+            using var reader = await command.ExecuteReaderAsync();
+            if (reader.FieldCount > 0)
+            {
+                var columns = Enumerable.Range(0, reader.FieldCount).Select(reader.GetName).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                while (await reader.ReadAsync())
+                {
+                    shifts.Add(new
+                    {
+                        username = ReadText(reader, columns, "ShiftUser"),
+                        shift_name = ReadText(reader, columns, "ShiftName"),
+                        shift_date = ReadNumber(reader, columns, "ShiftDate"),
+                        start_time = ReadNumber(reader, columns, "StartTime"),
+                        end_time = ReadNumber(reader, columns, "EndTime"),
+                        is_closed = ReadFlag(reader, columns, "IsClosed"),
+                    });
+                }
+            }
+        }
+
+        var json = JsonSerializer.Serialize(new { branch = branchName, users, shifts });
+        using var content = new StringContent(json, Encoding.UTF8, "application/json");
+        using var response = await client.PostAsync($"{_settings.GetApiBaseUrl()}/api/pos-users/branch/report/", content);
+        if (!response.IsSuccessStatusCode)
+        {
+            _syncQueueListBox.Items.Insert(0, $"[{DateTime.Now:HH:mm:ss}] WARNING: [USERS] Reporting POS users failed: {(int)response.StatusCode}");
+            return;
+        }
+        _posUsersReportedAt = DateTimeOffset.UtcNow;
+    }
+
+    private static string ReadText(SqlDataReader reader, HashSet<string> columns, string column)
+    {
+        if (!columns.Contains(column) || reader[column] is DBNull)
+        {
+            return string.Empty;
+        }
+        return Convert.ToString(reader[column], CultureInfo.InvariantCulture)?.Trim() ?? string.Empty;
+    }
+
+    private static bool ReadFlag(SqlDataReader reader, HashSet<string> columns, string column)
+    {
+        if (!columns.Contains(column) || reader[column] is DBNull)
+        {
+            return false;
+        }
+        var value = reader[column];
+        return value switch
+        {
+            bool flag => flag,
+            string text => text.Trim() is "1" or "true" or "True" or "TRUE",
+            _ => Convert.ToDecimal(value, CultureInfo.InvariantCulture) != 0,
+        };
+    }
+
+    private static int ReadNumber(SqlDataReader reader, HashSet<string> columns, string column)
+    {
+        if (!columns.Contains(column) || reader[column] is DBNull)
+        {
+            return 0;
+        }
+        return decimal.TryParse(Convert.ToString(reader[column], CultureInfo.InvariantCulture), NumberStyles.Number, CultureInfo.InvariantCulture, out var number)
+            ? (int)number
+            : 0;
+    }
+
+    private sealed class PosUserCommandsResponse
+    {
+        public List<PosUserCommand>? commands { get; set; }
+    }
+
+    private sealed class PosUserCommand
+    {
+        public string? id { get; set; }
+        public string? action { get; set; }
+        public string? username { get; set; }
+        public string? real_name { get; set; }
+        public bool is_admin { get; set; }
+        public bool is_supervisor { get; set; }
+        public string? password { get; set; }
+        public string? shift_name { get; set; }
+        public int shift_date { get; set; }
+        public string? requested_by { get; set; }
     }
 
     private static async Task<int> InsertPosProductAsync(
