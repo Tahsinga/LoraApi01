@@ -6241,17 +6241,28 @@ def pos_users_api(request):
                 'username': username, 'real_name': '', 'is_admin': False, 'is_supervisor': False, 'branches': {},
             })
 
+        # Roles come from the branches where the user can log in. A blocked branch keeps
+        # the roles it had, and a role removed later would otherwise still show from there.
+        roles = {}
         for row in exclude_hidden_branches(BranchPosUser.objects.all()):
             entry = user_entry(row.username)
             entry['real_name'] = entry['real_name'] or row.real_name
-            entry['is_admin'] = entry['is_admin'] or row.is_admin
-            entry['is_supervisor'] = entry['is_supervisor'] or row.is_supervisor
+            seen = roles.setdefault(row.username.lower(), {'active': [False, False, False], 'any': [False, False]})
+            seen['any'][0] = seen['any'][0] or row.is_admin
+            seen['any'][1] = seen['any'][1] or row.is_supervisor
+            if row.is_active:
+                seen['active'][0] = seen['active'][0] or row.is_admin
+                seen['active'][1] = seen['active'][1] or row.is_supervisor
+                seen['active'][2] = True
             branch = canonical.get(row.branch.strip().lower(), row.branch.strip())
             entry['branches'][branch] = {
                 'state': 'active' if row.is_active else 'blocked',
                 'user_branch': row.user_branch,
                 'is_all_branches': row.is_all_branches,
             }
+        for key, seen in roles.items():
+            source = seen['active'] if seen['active'][2] else seen['any']
+            users[key]['is_admin'], users[key]['is_supervisor'] = source[0], source[1]
 
         pending = list(exclude_hidden_branches(PosUserCommand.objects.filter(status='pending')).order_by('created_at'))
         for command in pending:
@@ -6259,6 +6270,10 @@ def pos_users_api(request):
                 continue
             entry = user_entry(command.username)
             details = json.loads(command.payload or '{}')
+            if command.action == 'save_user':
+                # The newest save is what the branches are about to get.
+                entry['is_admin'] = bool(details.get('is_admin'))
+                entry['is_supervisor'] = bool(details.get('is_supervisor'))
             if command.action == 'save_user' and not entry['real_name']:
                 entry['real_name'] = details.get('real_name', '')
             branch = canonical.get(command.branch.strip().lower(), command.branch.strip())

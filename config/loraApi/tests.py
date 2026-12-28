@@ -4572,6 +4572,17 @@ class PosUserManagementTests(TestCase):
 		self.assertEqual(self.client.get('/pos-users/').status_code, 302)
 		self.assertEqual(self.client.get('/api/pos-users/').status_code, 302)
 
+	def test_removing_a_role_shows_even_if_a_blocked_branch_still_has_it(self):
+		def mary():
+			return next(u for u in self.client.get('/api/pos-users/').json()['users'] if u['username'] == 'mary')
+		self.report('BranchB', [{'username': 'mary', 'real_name': 'Mary M', 'is_active': False, 'is_admin': True, 'is_supervisor': True}], [])
+		self.assertEqual((mary()['is_admin'], mary()['is_supervisor']), (False, True))
+		self.assertEqual(self.post({'action': 'save_user', 'username': 'mary', 'real_name': 'Mary M', 'is_admin': False, 'is_supervisor': False, 'branches': ['BranchA']}).status_code, 200)
+		self.assertEqual((mary()['is_admin'], mary()['is_supervisor']), (False, False))
+		self.report('BranchA', [{'username': 'mary', 'real_name': 'Mary M', 'is_active': True}], [])
+		self.PosUserCommand.objects.filter(status='pending').update(status='completed')
+		self.assertEqual((mary()['is_admin'], mary()['is_supervisor']), (False, False))
+
 	def test_listing_shows_users_access_and_shifts(self):
 		data = self.client.get('/api/pos-users/').json()
 		self.assertEqual([branch['name'] for branch in data['branches']], ['BranchA', 'BranchB'])
