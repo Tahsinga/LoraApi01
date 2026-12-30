@@ -1207,6 +1207,7 @@ class DeletedProductStillActiveTests(TestCase):
 
 class StockTransferTests(TestCase):
 	def setUp(self):
+		cache.clear()  # stock summaries are cached between requests
 		self.admin = get_user_model().objects.create_superuser(
 			username='transfer-admin', password='TransferPass4182!'
 		)
@@ -4799,3 +4800,107 @@ class HiddenBranchEverywhereTests(TestCase):
 		# The Settings page still lists it, so it can be shown again.
 		settings_names = [item['name'] for item in self.client.get('/api/branches/settings/').json()['branches']]
 		self.assertIn('OLDTEST', settings_names)
+
+
+class SnapshotHistoryBalanceTests(TestCase):
+	"""The movement history must always end on the balance the branch POS reports."""
+
+	def setUp(self):
+		from django.core.cache import cache
+		cache.clear()
+		self.product = ProductCatalog.objects.create(
+			branch='WEST', product_id=4941, product_name='LOBELS BREAD 700G #B', available_quantity=13,
+			pos_movement_date=timezone.localdate(), pos_sold_quantity=66, pos_received_quantity=50,
+		)
+		self.add('maintained', 17, 'pos_stock_snapshot')
+		self.add('sold', 4, 'POS sales')
+
+	def add(self, movement_type, quantity, source, product_id=4941):
+		return StockMovement.objects.create(
+			branch='WEST', product_id=product_id, product_name='P', movement_type=movement_type,
+			quantity=quantity, source=source,
+		)
+
+	def snapshot(self, available, sold, received=50, product_id=4941):
+		response = self.client.post('/api/stock/snapshot/', data=json.dumps({
+			'branch': 'WEST', 'movement_date': timezone.localdate().isoformat(), 'products': [{
+				'product_id': product_id, 'product_name': 'LOBELS BREAD 700G #B', 'available_quantity': available,
+				'sold_quantity': sold, 'received_quantity': received,
+			}],
+		}), content_type='application/json')
+		self.assertEqual(response.status_code, 200)
+
+	def history(self, product_id=4941):
+		balance, rows = 0, []
+		for row in StockMovement.objects.filter(product_id=product_id).order_by('created_at', 'id'):
+			quantity = int(row.quantity)
+			balance = quantity if row.movement_type == 'maintained' else balance + (-quantity if row.movement_type == 'sold' else quantity)
+			rows.append((row.movement_type, quantity, balance))
+		return rows
+
+	def test_sale_seen_before_its_movement_line_is_counted_once(self):
+		self.snapshot(4, 66)  # balance already down, sale line not written yet
+		self.assertEqual(self.history()[-1], ('maintained', 4, 4))
+		self.snapshot(4, 75)
+		self.assertEqual(self.history(), [('maintained', 17, 17), ('sold', 4, 13), ('sold', 9, 4)])
+
+	def test_another_sale_before_the_late_line_arrives(self):
+		self.snapshot(4, 66)
+		self.snapshot(3, 76)
+		self.assertEqual(self.history()[-2:], [('sold', 4, 13), ('sold', 10, 3)])
+
+	def test_receipt_seen_before_its_movement_line_is_counted_once(self):
+		self.snapshot(73, 66)
+		self.snapshot(73, 66, received=110)
+		self.assertEqual(self.history()[-2:], [('sold', 4, 13), ('received', 60, 73)])
+
+	def test_real_correction_followed_by_a_sale_is_kept(self):
+		self.snapshot(12, 66)  # a loaf broken into halves
+		self.snapshot(11, 67)
+		self.assertEqual(self.history()[-2:], [('maintained', 12, 12), ('sold', 1, 11)])
+
+	def test_late_sale_with_a_broken_loaf_keeps_both(self):
+		self.snapshot(3, 66)
+		self.snapshot(3, 75)
+		self.assertEqual(self.history()[-3:], [('sold', 4, 13), ('maintained', 12, 12), ('sold', 9, 3)])
+
+	def test_half_loaf_sale_does_not_go_below_zero(self):
+		ProductCatalog.objects.create(
+			branch='WEST', product_id=4014, product_name='LOBELS HALF #B', available_quantity=0,
+			pos_movement_date=timezone.localdate(), pos_sold_quantity=0, pos_received_quantity=0,
+		)
+		self.add('maintained', 0, 'pos_stock_snapshot', 4014)
+		self.snapshot(1, 1, 0, 4014)
+		self.assertEqual(self.history(4014)[-2:], [('maintained', 2, 2), ('sold', 1, 1)])
+
+	def test_wrong_history_is_corrected_on_the_next_sale(self):
+		self.add('sold', 9, 'POS sales')  # history says 4, POS says 13
+		self.snapshot(12, 67)
+		self.assertEqual(self.history()[-1], ('sold', 1, 12))
+
+	def test_repair_command_fixes_old_double_counts(self):
+		from io import StringIO
+		from django.core.management import call_command
+
+		early = self.add('maintained', 4, 'pos_stock_snapshot')
+		self.add('sold', 9, 'POS sales')
+		self.add('received', 70, 'Admin (transfer to WEST)')
+		ProductCatalog.objects.filter(pk=self.product.pk).update(available_quantity=73)
+		call_command('repair_movement_history', stdout=StringIO())
+		self.assertEqual(self.history()[-1][2], 65)
+		call_command('repair_movement_history', apply=True, stdout=StringIO())
+		self.assertFalse(StockMovement.objects.filter(pk=early.pk).exists())
+		self.assertEqual(self.history()[-3:], [('sold', 9, 4), ('received', 70, 74), ('maintained', 73, 73)])
+		output = StringIO()
+		call_command('repair_movement_history', apply=True, stdout=output)
+		self.assertIn('0 double-counted line(s) removed, 0 balance(s) corrected', output.getvalue())
+
+	def test_repair_command_keeps_real_corrections(self):
+		from io import StringIO
+		from django.core.management import call_command
+
+		self.add('maintained', 12, 'pos_stock_snapshot')
+		self.add('sold', 1, 'POS sales')
+		ProductCatalog.objects.filter(pk=self.product.pk).update(available_quantity=11)
+		call_command('repair_movement_history', apply=True, stdout=StringIO())
+		self.assertEqual(self.history()[-2:], [('maintained', 12, 12), ('sold', 1, 11)])
