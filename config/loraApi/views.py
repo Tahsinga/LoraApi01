@@ -1907,6 +1907,26 @@ def web_movement_balance_before(branch, product_id, row, fallback_balance=None, 
     return balance
 
 
+# Quantum changes a product's stock balance just before it writes the sale's movement line. A
+# snapshot read in between records a correction, and the sale itself arrives on a later sync.
+EARLY_CORRECTION_WINDOW = timedelta(minutes=10)
+
+
+def early_stock_corrections(branch, product_ids, now):
+    """Products whose newest movement is a recent automatic POS correction, by product ID."""
+    newest = {}
+    for movement in StockMovement.objects.filter(
+        branch__iexact=branch,
+        product_id__in=product_ids,
+        created_at__gte=now - EARLY_CORRECTION_WINDOW,
+    ).order_by('created_at', 'id'):
+        newest[movement.product_id] = movement
+    return {
+        product_id: movement for product_id, movement in newest.items()
+        if movement.movement_type == 'maintained' and movement.source == 'pos_stock_snapshot'
+    }
+
+
 def adjustment_corrections(batch_id):
     """For each product of a movement adjustment: what it set, the movement balance just before it,
     what it wrongly added back, what earlier corrections already took off, and what is left."""
@@ -2282,6 +2302,56 @@ def stocktake_branch_batch(request, batch_id):
     })
 
 
+def movement_history_balances(branch, products):
+    """The balance the website's movement history ends on, by product ID: the latest adjustment
+    plus everything received and minus everything sold after it. Products with no history are
+    left out."""
+    # Per-product calculation (one indexed lookup per product) instead of two
+    # correlated subqueries for every movement row in the branch's history.
+    adjustment_types = ['adjusted', 'stocktake', 'maintained']
+    latest_adjustments = StockMovement.objects.filter(
+        branch__iexact=branch,
+        product_id=OuterRef('product_id'),
+        movement_type__in=adjustment_types,
+    ).order_by('-created_at', '-id')
+    epoch = timezone.make_aware(datetime(1970, 1, 1))
+    movement_delta_query = StockMovement.objects.filter(
+        branch__iexact=branch,
+        product_id=OuterRef('product_id'),
+        movement_type__in=['received', 'sold'],
+    ).filter(
+        Q(created_at__gt=OuterRef('adj_at'))
+        | Q(created_at=OuterRef('adj_at'), id__gt=OuterRef('adj_id')),
+    ).order_by().values('product_id').annotate(
+        total=Sum(Case(
+            When(movement_type='received', then=Cast('quantity', IntegerField())),
+            When(movement_type='sold', then=-Cast('quantity', IntegerField())),
+            default=0,
+            output_field=IntegerField(),
+        )),
+    ).values('total')
+    latest_adjustment_by_product = {}
+    movement_deltas = {}
+    for row in ProductCatalog.objects.filter(
+        pk__in=[product.pk for product in products],
+    ).order_by().annotate(
+        adj_at=Coalesce(Subquery(latest_adjustments.values('created_at')[:1]), Value(epoch), output_field=DateTimeField()),
+        adj_id=Coalesce(Subquery(latest_adjustments.values('id')[:1]), Value(0), output_field=BigIntegerField()),
+        adj_quantity=Subquery(latest_adjustments.values('quantity')[:1]),
+    ).annotate(
+        delta=Subquery(movement_delta_query, output_field=IntegerField()),
+    ).values_list('product_id', 'adj_quantity', 'delta'):
+        product_id, adj_quantity, delta = row
+        if adj_quantity is not None:
+            latest_adjustment_by_product[product_id] = adj_quantity
+        if delta is not None:
+            movement_deltas[product_id] = delta
+    return {
+        product_id: latest_adjustment_by_product.get(product_id, 0) + movement_deltas.get(product_id, 0)
+        for product_id in {*latest_adjustment_by_product, *movement_deltas}
+    }
+
+
 @csrf_exempt
 @gzip_page
 def stock_summary(request):
@@ -2406,49 +2476,10 @@ def stock_summary(request):
             target_quantity__isnull=True,
         ).values('product_id').annotate(total=Sum(Cast('quantity', IntegerField())))
     }
-    # Per-product calculation (one indexed lookup per product) instead of two
-    # correlated subqueries for every movement row in the branch's history.
-    adjustment_types = ['adjusted', 'stocktake', 'maintained']
-    latest_adjustments = StockMovement.objects.filter(
-        branch__iexact=branch,
-        product_id=OuterRef('product_id'),
-        movement_type__in=adjustment_types,
-    ).order_by('-created_at', '-id')
-    epoch = timezone.make_aware(datetime(1970, 1, 1))
-    movement_delta_query = StockMovement.objects.filter(
-        branch__iexact=branch,
-        product_id=OuterRef('product_id'),
-        movement_type__in=['received', 'sold'],
-    ).filter(
-        Q(created_at__gt=OuterRef('adj_at'))
-        | Q(created_at=OuterRef('adj_at'), id__gt=OuterRef('adj_id')),
-    ).order_by().values('product_id').annotate(
-        total=Sum(Case(
-            When(movement_type='received', then=Cast('quantity', IntegerField())),
-            When(movement_type='sold', then=-Cast('quantity', IntegerField())),
-            default=0,
-            output_field=IntegerField(),
-        )),
-    ).values('total')
-    latest_adjustment_by_product = {}
-    movement_deltas = {}
-    for row in ProductCatalog.objects.filter(
-        pk__in=[product.pk for product in products],
-    ).order_by().annotate(
-        adj_at=Coalesce(Subquery(latest_adjustments.values('created_at')[:1]), Value(epoch), output_field=DateTimeField()),
-        adj_id=Coalesce(Subquery(latest_adjustments.values('id')[:1]), Value(0), output_field=BigIntegerField()),
-        adj_quantity=Subquery(latest_adjustments.values('quantity')[:1]),
-    ).annotate(
-        delta=Subquery(movement_delta_query, output_field=IntegerField()),
-    ).values_list('product_id', 'adj_quantity', 'delta'):
-        product_id, adj_quantity, delta = row
-        if adj_quantity is not None:
-            latest_adjustment_by_product[product_id] = adj_quantity
-        if delta is not None:
-            movement_deltas[product_id] = delta
+    movement_balances = movement_history_balances(branch, products)
     summary = []
     for product in products:
-        movement_balance = latest_adjustment_by_product.get(product.product_id, 0) + movement_deltas.get(product.product_id, 0)
+        movement_balance = movement_balances.get(product.product_id, 0)
         if product.pos_movement_balance is not None:
             # The branch reports the balance its Quantum Product Movement screen shows.
             movement_balance = product.pos_movement_balance
@@ -3279,6 +3310,23 @@ def publish_branch_stock_snapshot(request):
                 product_id__in=snapshot_ids,
             )
         }
+        # Only products whose stock or counters moved need their history checked.
+        moved_products = [
+            existing_products[snapshot['product_id']]
+            for snapshot in snapshots
+            if snapshot['product_id'] in existing_products
+            and snapshot['product_id'] not in deleted_product_ids
+            and (
+                existing_products[snapshot['product_id']].available_quantity != snapshot['available_quantity']
+                or snapshot['pos_sold_quantity']
+                or snapshot['pos_received_quantity']
+            )
+        ]
+        history_balances = movement_history_balances(branch, moved_products) if moved_products else {}
+        early_corrections = early_stock_corrections(
+            branch, [product.product_id for product in moved_products], now,
+        ) if moved_products else {}
+        early_correction_ids = []
         products_to_create = []
         products_to_update = []
         update_field_names = set()
@@ -3330,9 +3378,27 @@ def publish_branch_stock_snapshot(request):
                 received_delta = max(snapshot['pos_received_quantity'] - previous_received_quantity, Decimal('0'))
                 if previous_movement_date != snapshot['pos_movement_date'] or product.pos_received_quantity is None:
                     received_delta = snapshot['pos_received_quantity']
-            needs_maintenance = quantity_changed and (
-                previous_available_quantity + received_delta - sold_delta != snapshot['available_quantity']
-            )
+            # The history must end on the balance the POS reports, so compare with the history
+            # itself, not only with the balance of the previous snapshot.
+            history_balance = Decimal(history_balances.get(product.product_id, previous_available_quantity))
+            counted_delta = received_delta - sold_delta
+            needs_maintenance = False
+            if quantity_changed or counted_delta or sold_delta:
+                early_correction = early_corrections.get(product.product_id)
+                if (
+                    early_correction is not None
+                    and (sold_delta or received_delta)
+                    and history_balance + counted_delta != snapshot['available_quantity']
+                ):
+                    balance_before = web_movement_balance_before(branch, product.product_id, early_correction)
+                    if balance_before is not None and (
+                        early_correction.quantity == snapshot['available_quantity']
+                        or balance_before + counted_delta == snapshot['available_quantity']
+                    ):
+                        # The correction was this sale (or receipt) seen early: the real line replaces it.
+                        early_correction_ids.append(early_correction.id)
+                        history_balance = balance_before
+                needs_maintenance = history_balance + counted_delta != snapshot['available_quantity']
             changed_fields = []
             snapshot_fields = ('product_name', 'product_code', 'barcode', 'selling_price')
             if product.pending_product_name:
@@ -3386,7 +3452,13 @@ def publish_branch_stock_snapshot(request):
             if received_delta > 0:
                 movement_rows.append(('received', received_delta, 'POS receiving'))
             if needs_maintenance:
-                movement_rows.append(('maintained', snapshot['available_quantity'], 'pos_stock_snapshot'))
+                # Correct first, then sell and receive, so the running balance does not dip below
+                # zero on the way (a half loaf is sold after its parent loaf is broken).
+                balance_before_counted = snapshot['available_quantity'] - counted_delta
+                if balance_before_counted >= 0:
+                    movement_rows.insert(0, ('maintained', balance_before_counted, 'pos_stock_snapshot'))
+                else:
+                    movement_rows.append(('maintained', snapshot['available_quantity'], 'pos_stock_snapshot'))
             for movement_type, movement_quantity, movement_source in movement_rows:
                 movements_to_create.append(StockMovement(
                     branch=branch,
@@ -3405,6 +3477,8 @@ def publish_branch_stock_snapshot(request):
                 [*sorted(update_field_names), 'branch_confirmed', 'updated_at'],
                 batch_size=500,
             )
+        if early_correction_ids:
+            StockMovement.objects.filter(id__in=early_correction_ids).delete()
         if movements_to_create:
             StockMovement.objects.bulk_create(movements_to_create, batch_size=500)
         movements_recorded = len(movements_to_create)
