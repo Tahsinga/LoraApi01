@@ -161,6 +161,13 @@
     .user-table .methods { display:flex; flex-wrap:wrap; gap:4px; }
     .user-table .method { padding:3px 8px; color:var(--teal-dark); background:#eef6f3; border-radius:999px; font:700 10px Poppins,Arial,sans-serif; white-space:nowrap; }
     .user-table td.returns { color:#a53b2e; }
+    /* Spreadsheet grid: a line between every column and row */
+    .branch-table { border:1px solid #c9d8d1; }
+    .branch-table th, .branch-table td { border:1px solid #dbe5e0; }
+    .branch-table thead th { background:#f1f6f3; border-bottom:2px solid #c9d8d1; }
+    .branch-table tbody tr:nth-child(even) td { background:#fafcfb; }
+    .branch-table tbody tr:hover td { background:#f0f7f4; }
+    .branch-table tfoot td { border-left:1px solid #dbe5e0; border-right:1px solid #dbe5e0; }
     /* Print history */
     table { width:100%; border-collapse:collapse; font:12px Poppins,Arial,sans-serif; }
     th { padding:8px 10px; color:var(--muted); border-bottom:1px solid var(--line); font:700 10px Poppins,Arial,sans-serif; letter-spacing:1px; text-align:left; text-transform:uppercase; }
