@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  {% load static %}<link rel="stylesheet" href="{% static 'loraApi/fonts.css' %}"><script src="{% static 'loraApi/loading.js' %}"></script>
+  {% load static %}<link rel="stylesheet" href="{% static 'loraApi/fonts.css' %}"><script src="{% static 'loraApi/loading.js' %}"></script><script src="{% static 'loraApi/popup.js' %}"></script>
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Lora | Main stock</title>
   <style>
@@ -1627,7 +1627,7 @@
     }
   });
   branchStocktakeCancelAll.addEventListener('click', async () => {
-    if (!window.confirm('Cancel all stocktakes that have not started? A product already in progress cannot be interrupted.')) return;
+    if (!(await loraConfirm('Cancel all stocktakes that have not started? A product already in progress cannot be interrupted.', { title: 'Cancel stocktakes', ok: 'Cancel them', cancel: 'Keep them', danger: true }))) return;
     branchStocktakeCancelAll.disabled = true;
     try {
       await cancelStocktake();
@@ -2194,7 +2194,7 @@
   document.querySelector('#cost-progress-open').addEventListener('click', openCostProgress);
   async function cancelCostUpdates(branch, button) {
     const where = branch ? `at ${branch}` : 'at ALL branches';
-    if (!confirm(`Cancel the cost price updates still waiting ${where}?\n\nBranches that have not applied them yet will keep their current cost, and the website goes back to the old cost. Branches already marked Done are not changed.`)) return;
+    if (!(await loraConfirm(`Cancel the cost price updates still waiting ${where}?\n\nBranches that have not applied them yet will keep their current cost, and the website goes back to the old cost. Branches already marked Done are not changed.`, { title: 'Cancel cost updates', ok: 'Cancel updates', cancel: 'Keep them', danger: true }))) return;
     if (button) button.disabled = true;
     try {
       const response = await fetch('/api/products/cost-price/cancel/', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ branch }) });

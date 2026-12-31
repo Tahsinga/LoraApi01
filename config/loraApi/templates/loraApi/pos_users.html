@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  {% load static %}<link rel="stylesheet" href="{% static 'loraApi/fonts.css' %}"><script src="{% static 'loraApi/loading.js' %}"></script>
+  {% load static %}<link rel="stylesheet" href="{% static 'loraApi/fonts.css' %}"><script src="{% static 'loraApi/loading.js' %}"></script><script src="{% static 'loraApi/popup.js' %}"></script>
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Lora | POS users and shifts</title>
   <style>
@@ -405,7 +405,7 @@
     const user = findUser(chip.dataset.user);
     const branch = chip.dataset.branch;
     const allow = chip.dataset.toggle === 'allow';
-    if (!allow && !confirm(`Block ${user.username} at ${branch}? They will not be able to log in there.`)) return;
+    if (!allow && !(await loraConfirm(`Block ${user.username} at ${branch}? They will not be able to log in there.`, { title: `Block ${user.username}`, ok: 'Block', danger: true }))) return;
     const allowed = branches.map(item => item.name).filter(name => name === branch ? allow : isAllowed(user, name));
     chip.disabled = true;
     try {
@@ -562,7 +562,7 @@
   $('#del-save').addEventListener('click', async () => {
     const chosen = [...$('#del-branches').querySelectorAll('input:checked')].map(input => input.value);
     if (!chosen.length) return setNote($('#del-note'), 'Tick at least one branch.', 'error');
-    if (!confirm(`Delete ${deleting.username} at ${chosen.join(', ')}? This cannot be undone from Lora.`)) return;
+    if (!(await loraConfirm(`Delete ${deleting.username} at ${chosen.join(', ')}? This cannot be undone from Lora.`, { title: `Delete ${deleting.username}`, ok: 'Delete', danger: true }))) return;
     $('#del-save').disabled = true;
     try {
       await post({ action: 'delete_user', username: deleting.username, branches: chosen });
@@ -623,7 +623,7 @@
     if (!button) return;
     const shift = JSON.parse(button.dataset.shift);
     const verb = button.dataset.action === 'close_shift' ? 'Close' : 'Reopen';
-    if (!confirm(`${verb} ${shift.username}'s ${shift.shift_name || ''} shift of ${formatDate(shift.shift_date)} at ${shift.branch}?`)) return;
+    if (!(await loraConfirm(`${verb} ${shift.username}'s ${shift.shift_name || ''} shift of ${formatDate(shift.shift_date)} at ${shift.branch}?`, { title: `${verb} shift`, ok: `${verb} shift` }))) return;
     button.disabled = true;
     try {
       await post({ action: button.dataset.action, ...shift });
@@ -655,10 +655,10 @@
   }
   $('#log-table').addEventListener('click', async event => {
     const button = event.target.closest('button[data-cancel]');
-    if (!button || !confirm('Cancel this change? The branch will not apply it.')) return;
+    if (!button || !(await loraConfirm('Cancel this change? The branch will not apply it.', { title: 'Cancel change', ok: 'Cancel change', cancel: 'Keep it', danger: true }))) return;
     button.disabled = true;
     try { await post({ action: 'cancel', command_id: button.dataset.cancel }); await load(); }
-    catch (error) { button.disabled = false; alert(error.message); }
+    catch (error) { button.disabled = false; loraAlert(error.message, { title: 'Not cancelled' }); }
   });
 
   // ---------- Load ----------

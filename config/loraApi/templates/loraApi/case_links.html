@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  {% load static %}<link rel="stylesheet" href="{% static 'loraApi/fonts.css' %}"><script src="{% static 'loraApi/loading.js' %}"></script>
+  {% load static %}<link rel="stylesheet" href="{% static 'loraApi/fonts.css' %}"><script src="{% static 'loraApi/loading.js' %}"></script><script src="{% static 'loraApi/popup.js' %}"></script>
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Lora | Parent and child products</title>
   <style>
@@ -353,7 +353,7 @@
       return;
     }
     if (button.dataset.adopt) {
-      if (!confirm(`Apply ${link.child_name} → ${link.parent_name} (${link.case_qty} per case) to every branch?`)) return;
+      if (!(await loraConfirm(`Apply ${link.child_name} → ${link.parent_name} (${link.case_qty} per case) to every branch?`, { title: 'Apply to every branch', ok: 'Apply' }))) return;
       await saveLink({
         child_product_id: link.child_product_id, child_name: link.child_name,
         parent_product_id: link.parent_product_id, parent_name: link.parent_name,
@@ -361,7 +361,7 @@
       });
       return;
     }
-    if (!confirm(`Remove the parent from ${link.child_name} in every branch? The parent product stays marked as a case.`)) return;
+    if (!(await loraConfirm(`Remove the parent from ${link.child_name} in every branch? The parent product stays marked as a case.`, { title: 'Remove parent', ok: 'Remove', danger: true }))) return;
     button.disabled = true;
     try {
       await post({ action: 'remove', child_product_id: childId });
