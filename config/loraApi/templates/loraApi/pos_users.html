@@ -93,7 +93,7 @@
     .ed-head h2 { margin:0; font-size:20px; }
     .ed-x { width:30px; height:30px; color:var(--teal-dark); background:#fff; border:1px solid #d6e6e0; border-radius:4px; cursor:pointer; font:18px/1 Poppins,Arial,sans-serif; }
     .ed-x:hover { color:var(--coral); }
-    .ed-fields { display:grid; grid-template-columns:repeat(3, minmax(0, 1fr)); gap:12px; padding:12px; background:#fff; border:1px solid #d6e6e0; border-radius:5px; }
+    .ed-fields { display:grid; grid-template-columns:repeat(4, minmax(0, 1fr)); gap:12px; padding:12px; background:#fff; border:1px solid #d6e6e0; border-radius:5px; }
     .ed-label { display:block; color:var(--teal-dark); font:700 10px Poppins,Arial,sans-serif; letter-spacing:.5px; text-transform:uppercase; }
     .ed-fields input { height:38px; margin-top:6px; padding:8px 11px; font-size:13px; }
     .ed-hint { display:block; margin-top:4px; color:var(--muted); font:11px Poppins,Arial,sans-serif; }
@@ -183,12 +183,14 @@
           <div><label class="ed-label" for="ed-username">Username</label><input id="ed-username" type="text" autocomplete="off" maxlength="100"></div>
           <div><label class="ed-label" for="ed-realname">Full name</label><input id="ed-realname" type="text" autocomplete="off" maxlength="255"></div>
           <div><label class="ed-label" for="ed-password">Password</label><input id="ed-password" type="password" autocomplete="new-password"><span id="ed-password-hint" class="ed-hint">Required for a new user</span></div>
+          <div><label class="ed-label" for="ed-password2">Confirm password</label><input id="ed-password2" type="password" autocomplete="new-password"><span id="ed-match" class="ed-hint">Type the password again</span></div>
         </div>
         <div class="ed-row">
           <span class="ed-label">Role</span>
           <div class="ed-pills">
             <label class="ed-pill"><input id="ed-admin" type="checkbox"> Admin</label>
             <label class="ed-pill"><input id="ed-sup" type="checkbox"> Supervisor</label>
+            <span id="ed-role-hint" class="ed-hint" style="align-self:center;margin:0 0 0 6px;"></span>
           </div>
         </div>
         <div class="ed-row">
@@ -383,7 +385,7 @@
       const known = branches.map(branch => branch.name).filter(name => user.branches[name] && (user.branches[name].state !== 'absent' || user.branches[name].pending));
       return `<tr>
         <td><div class="name">${escapeHtml(user.username)}</div><div class="muted">${escapeHtml(user.real_name)}</div></td>
-        <td>${user.is_admin ? '<span class="pill admin">Admin</span> ' : ''}${user.is_supervisor ? '<span class="pill sup">Supervisor</span>' : ''}${!user.is_admin && !user.is_supervisor ? '<span class="muted">Cashier</span>' : ''}</td>
+        <td>${user.is_admin ? '<span class="pill admin">Admin</span> ' : ''}${user.is_supervisor ? '<span class="pill sup">Supervisor</span>' : ''}${!user.is_admin && !user.is_supervisor ? '<span class="muted">Sales only</span>' : ''}</td>
         <td>${loginLog(dayShift[user.username.toLowerCase()], isToday)}${keepOpenMark(dayShift[user.username.toLowerCase()])}</td>
         <td><div class="bchips">${known.map(name => branchChip(user, name)).join('')}<button type="button" class="bchip add" data-edit="${escapeHtml(user.username)}" title="Add this user to another branch">+ Branch</button></div></td>
         <td><div class="user-actions"><button class="btn small ghost" data-edit="${escapeHtml(user.username)}">Edit</button><button class="btn small ghost" data-password="${escapeHtml(user.username)}">Password</button><button class="btn small danger" data-delete="${escapeHtml(user.username)}">Delete</button></div></td>
@@ -424,16 +426,37 @@
     $('#ed-username').readOnly = Boolean(user);
     $('#ed-realname').value = user ? user.real_name : '';
     $('#ed-password').value = '';
+    $('#ed-password2').value = '';
+    showPasswordMatch();
     $('#ed-password-hint').textContent = user ? 'Leave empty to keep the current password' : 'Required for a new user';
     $('#ed-admin').checked = Boolean(user && user.is_admin);
     $('#ed-sup').checked = Boolean(user && user.is_supervisor);
     $('#ed-branches').innerHTML = branches.map(branch => `<label class="ed-pill"><input type="checkbox" value="${escapeHtml(branch.name)}" ${user && isAllowed(user, branch.name) ? 'checked' : ''}> ${escapeHtml(branch.name)}</label>`).join('') || '<span class="muted">No branches yet.</span>';
     countEditorBranches();
+    showRoleHint();
     setNote($('#ed-note'), '');
     (user ? $('#ed-realname') : $('#ed-username')).focus();
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }
 
+  function showRoleHint() {
+    const admin = $('#ed-admin').checked, sup = $('#ed-sup').checked;
+    $('#ed-role-hint').textContent = admin ? 'Admin: every Quantum screen'
+      : sup ? 'Supervisor: the SUPERVISOR WITH SALES screens'
+      : 'Neither ticked: SALES ONLY (sales screens only)';
+  }
+  function showPasswordMatch() {
+    const first = $('#ed-password').value, second = $('#ed-password2').value, hint = $('#ed-match');
+    hint.style.color = '';
+    if (!first && !second) { hint.textContent = 'Type the password again'; return; }
+    if (first.length < 4) { hint.textContent = 'Use at least 4 characters'; hint.style.color = '#b23a2a'; return; }
+    if (!second) { hint.textContent = 'Type the password again'; return; }
+    const same = first === second;
+    hint.textContent = same ? '✓ Passwords match' : '✗ Passwords do not match';
+    hint.style.color = same ? '#17795c' : '#b23a2a';
+  }
+  ['#ed-admin', '#ed-sup'].forEach(id => $(id).addEventListener('change', showRoleHint));
+  ['#ed-password', '#ed-password2'].forEach(id => $(id).addEventListener('input', showPasswordMatch));
   $('#new-user').addEventListener('click', () => openEditor(null));
   $('#ed-cancel').addEventListener('click', () => { $('#editor').hidden = true; editing = null; });
   $('#ed-close').addEventListener('click', () => { $('#editor').hidden = true; editing = null; });
@@ -452,6 +475,8 @@
     if (!username) return setNote($('#ed-note'), 'Enter a username.', 'error');
     if (!editing && findUser(username)) return setNote($('#ed-note'), `${username} already exists. Use Edit on their row.`, 'error');
     if (!editing && !password) return setNote($('#ed-note'), 'Enter a password for the new user.', 'error');
+    if (password && password.length < 4) return setNote($('#ed-note'), 'The password must be at least 4 characters.', 'error');
+    if (password !== $('#ed-password2').value) return setNote($('#ed-note'), 'The two passwords do not match. Type the same password in both boxes.', 'error');
     if (!allowed.length && !editing) return setNote($('#ed-note'), 'Tick at least one branch.', 'error');
     $('#ed-save').disabled = true;
     try {
@@ -461,6 +486,8 @@
       const blocked = data.blocked && data.blocked.length ? ` Blocked at ${data.blocked.join(', ')}.` : '';
       setNote($('#ed-note'), `Saved. Sent to ${data.allowed.join(', ') || 'no branches'}.${blocked}`, 'ok');
       $('#ed-password').value = '';
+      $('#ed-password2').value = '';
+      showPasswordMatch();
       await load();
       editing = findUser(username) || editing;
     } catch (error) {

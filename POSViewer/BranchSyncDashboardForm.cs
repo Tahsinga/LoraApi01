@@ -1047,6 +1047,39 @@ public sealed class BranchSyncDashboardForm : Form
     }
 
     // Returns null on success, otherwise the reason it could not be applied.
+    /// <summary>
+    /// Gives a user the Quantum screens (AC_AllowedPages) of their role: an admin has no rows
+    /// (Quantum shows them everything), a supervisor gets SUPERVISOR WITH SALES, and anyone
+    /// else SALES ONLY. "Log Out" is left out, as Quantum does for its own users.
+    /// </summary>
+    private static async Task SetRoleScreensAsync(SqlConnection connection, string username, int coid, bool isAdmin, bool isSupervisor)
+    {
+        using var transaction = connection.BeginTransaction();
+        using (var clear = new SqlCommand("DELETE FROM [dbo].[AC_AllowedPages] WHERE username = @username;", connection, transaction))
+        {
+            clear.Parameters.AddWithValue("@username", username);
+            await clear.ExecuteNonQueryAsync();
+        }
+
+        if (!isAdmin)
+        {
+            using var add = new SqlCommand(@"
+                DECLARE @roleCoid int = CASE WHEN EXISTS (SELECT 1 FROM [dbo].[AC_Roles] WHERE coid = @coid AND RoleName = @role)
+                    THEN @coid ELSE (SELECT TOP 1 coid FROM [dbo].[AC_Roles] WHERE RoleName = @role ORDER BY coid) END;
+                INSERT INTO [dbo].[AC_AllowedPages] (coid, username, AllowedPage)
+                SELECT DISTINCT @coid, @username, r.AllowedPages
+                FROM [dbo].[AC_Roles] AS r
+                WHERE r.coid = @roleCoid AND r.RoleName = @role
+                  AND r.AllowedPages IS NOT NULL AND r.AllowedPages <> 'Log Out';", connection, transaction);
+            add.Parameters.AddWithValue("@coid", coid);
+            add.Parameters.AddWithValue("@username", username);
+            add.Parameters.AddWithValue("@role", isSupervisor ? "SUPERVISOR WITH SALES" : "SALES ONLY");
+            await add.ExecuteNonQueryAsync();
+        }
+
+        transaction.Commit();
+    }
+
     private static async Task<string?> ApplyPosUserCommandAsync(SqlConnection connection, PosUserCommand command, string branchName, int coid)
     {
         var username = command.username?.Trim() ?? string.Empty;
@@ -1093,7 +1126,23 @@ public sealed class BranchSyncDashboardForm : Form
                         save.Parameters.AddWithValue("createdby", doneBy);
                         await save.ExecuteNonQueryAsync();
                     }
+                    await SetRoleScreensAsync(connection, username, coid, command.is_admin, command.is_supervisor);
                     return null;
+                }
+
+                bool wasAdmin, wasSupervisor;
+                int screenCount;
+                using (var current = new SqlCommand(@"
+                    SELECT TOP 1 ISNULL(CAST(IsAdmin AS int), 0), ISNULL(CAST(IsSup AS int), 0),
+                        (SELECT COUNT(*) FROM [dbo].[AC_AllowedPages] WHERE username = @username)
+                    FROM [dbo].[Users] WHERE Username = @username;", connection))
+                {
+                    current.Parameters.AddWithValue("@username", username);
+                    using var reader = await current.ExecuteReaderAsync();
+                    await reader.ReadAsync();
+                    wasAdmin = Convert.ToInt32(reader[0], CultureInfo.InvariantCulture) != 0;
+                    wasSupervisor = Convert.ToInt32(reader[1], CultureInfo.InvariantCulture) != 0;
+                    screenCount = Convert.ToInt32(reader[2], CultureInfo.InvariantCulture);
                 }
 
                 using (var update = new SqlCommand(@"
@@ -1109,6 +1158,14 @@ public sealed class BranchSyncDashboardForm : Form
                     update.Parameters.AddWithValue("@realName", command.real_name ?? string.Empty);
                     update.Parameters.AddWithValue("@username", username);
                     await update.ExecuteNonQueryAsync();
+                }
+
+                // A changed role gets that role's screens; a cashier left with no screens gets SALES ONLY.
+                // Screens chosen in Quantum for a user whose role did not change are kept.
+                if (wasAdmin != command.is_admin || wasSupervisor != command.is_supervisor
+                    || (!command.is_admin && screenCount == 0))
+                {
+                    await SetRoleScreensAsync(connection, username, coid, command.is_admin, command.is_supervisor);
                 }
 
                 if (!string.IsNullOrEmpty(command.password))
