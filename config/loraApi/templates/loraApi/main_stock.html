@@ -1841,6 +1841,7 @@
     void loadProductMovementHistory();
   });
   const productMovementSummary = LoraSalesSummary.setup({
+    product: () => selectedProductMovement?.product.product_name || '',
     openButton: document.querySelector('#product-sales-summary-open'),
     fromInput: productMovementFrom,
     toInput: productMovementTo,
