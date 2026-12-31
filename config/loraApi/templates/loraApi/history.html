@@ -2,50 +2,51 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
+  {% load static %}<link rel="stylesheet" href="{% static 'loraApi/fonts.css' %}">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Lora | Cancellation history</title>
   <style>
     :root { --ink:#182326; --muted:#6d7b7d; --line:#dbe3df; --paper:#f5f7f4; --white:#fff; --teal:#087f78; --teal-dark:#075d5a; --coral:#d95f4d; }
     * { box-sizing:border-box; }
-    body { margin:0; color:var(--ink); background:var(--paper); font-family:Georgia, 'Times New Roman', serif; }
+    body { margin:0; color:var(--ink); background:var(--paper); font-family:Poppins,Arial,sans-serif; }
     .shell { min-height:100vh; background:radial-gradient(circle at 90% 0, #dceee7 0, transparent 34%), linear-gradient(135deg, #f8faf7 0, #edf3ef 100%); }
     header { display:flex; justify-content:space-between; align-items:end; gap:24px; max-width:1180px; margin:auto; padding:42px 28px 30px; }
-    .eyebrow { margin:0 0 8px; color:var(--teal); font:700 12px/1.2 Arial,sans-serif; letter-spacing:2px; text-transform:uppercase; }
+    .eyebrow { margin:0 0 8px; color:var(--teal); font:700 12px/1.2 Poppins,Arial,sans-serif; letter-spacing:2px; text-transform:uppercase; }
     h1 { margin:0; font-size:clamp(34px, 5vw, 58px); line-height:.95; font-weight:500; }
-    .back { color:var(--teal-dark); font:700 12px Arial,sans-serif; letter-spacing:1px; text-decoration:none; text-transform:uppercase; }
+    .back { color:var(--teal-dark); font:700 12px Poppins,Arial,sans-serif; letter-spacing:1px; text-decoration:none; text-transform:uppercase; }
     .logout-form { display:inline; margin-left:16px; }
-    .logout-button { padding:0; color:var(--teal-dark); background:none; border:0; font:700 12px Arial,sans-serif; letter-spacing:1px; text-transform:uppercase; }
+    .logout-button { padding:0; color:var(--teal-dark); background:none; border:0; font:700 12px Poppins,Arial,sans-serif; letter-spacing:1px; text-transform:uppercase; }
     .logout-button:hover { color:var(--coral); background:none; }
     main { max-width:1180px; margin:auto; padding:0 28px 54px; }
     .toolbar { display:flex; justify-content:space-between; align-items:end; gap:16px; margin-bottom:18px; }
-    .toolbar p { margin:0; color:var(--muted); font:14px Arial,sans-serif; }
+    .toolbar p { margin:0; color:var(--muted); font:14px Poppins,Arial,sans-serif; }
     .filter { display:flex; gap:10px; flex-wrap:wrap; }
-    input, select, button { height:42px; border:1px solid #cbd7d2; border-radius:2px; font:14px Arial,sans-serif; }
+    input, select, button { height:42px; border:1px solid #cbd7d2; border-radius:2px; font:14px Poppins,Arial,sans-serif; }
     input, select { width:220px; padding:10px 12px; background:var(--white); }
     button { padding:0 15px; color:#fff; background:var(--teal); cursor:pointer; font-weight:700; letter-spacing:.8px; text-transform:uppercase; }
     button:hover { background:var(--teal-dark); }
     .table-wrap { overflow-x:auto; background:var(--white); border:1px solid var(--line); box-shadow:0 12px 35px rgba(28,62,54,.06); }
     table { width:100%; border-collapse:collapse; min-width:650px; }
-    th { padding:15px 18px; color:var(--muted); border-bottom:1px solid var(--line); text-align:left; font:700 11px Arial,sans-serif; letter-spacing:1px; text-transform:uppercase; }
-    td { padding:17px 18px; border-bottom:1px solid var(--line); font:14px Arial,sans-serif; }
+    th { padding:15px 18px; color:var(--muted); border-bottom:1px solid var(--line); text-align:left; font:700 11px Poppins,Arial,sans-serif; letter-spacing:1px; text-transform:uppercase; }
+    td { padding:17px 18px; border-bottom:1px solid var(--line); font:14px Poppins,Arial,sans-serif; }
     tr:last-child td { border-bottom:0; }
-    td:first-child { font:500 17px Georgia,serif; }
-    .empty, .error { padding:28px 18px; color:var(--muted); font:14px Arial,sans-serif; text-align:center; }
+    td:first-child { font:500 17px Poppins,Arial,sans-serif; }
+    .empty, .error { padding:28px 18px; color:var(--muted); font:14px Poppins,Arial,sans-serif; text-align:center; }
     .error { color:#a53b2e; }
-    .status { display:inline-block; padding:5px 8px; color:#176342; background:#dff2e7; font:700 10px Arial,sans-serif; letter-spacing:.8px; text-transform:uppercase; }
+    .status { display:inline-block; padding:5px 8px; color:#176342; background:#dff2e7; font:700 10px Poppins,Arial,sans-serif; letter-spacing:.8px; text-transform:uppercase; }
     .status.pending { color:#80530a; background:#fff0c2; }
     .status.processing { color:#155779; background:#dceefa; }
     .open-button { height:32px; padding:0 11px; font-size:10px; }
-    .details { display:none; position:fixed; inset:0; z-index:30; align-items:center; justify-content:center; padding:24px; background:rgba(24,35,38,.48); font:14px/1.5 Arial,sans-serif; }
+    .details { display:none; position:fixed; inset:0; z-index:30; align-items:center; justify-content:center; padding:24px; background:rgba(24,35,38,.48); font:14px/1.5 Poppins,Arial,sans-serif; }
     .details.is-open { display:flex; }
     .details-card { width:min(680px, 100%); max-height:85vh; overflow:auto; padding:24px; background:var(--white); border:1px solid var(--line); box-shadow:0 18px 50px rgba(28,62,54,.25); }
-    .details h2 { margin:0 0 12px; font:500 24px Georgia,serif; }
+    .details h2 { margin:0 0 12px; font:500 24px Poppins,Arial,sans-serif; }
     .details-grid { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:8px 20px; }
     .details-grid strong { color:var(--muted); font-size:11px; letter-spacing:.8px; text-transform:uppercase; }
     .receipt-lines { margin:16px 0; padding:12px; background:#f5f7f4; border:1px solid var(--line); }
     .receipt-line { padding:6px 0; border-bottom:1px solid var(--line); }
     .receipt-line:last-child { border-bottom:0; }
-    .receipt-total { margin-top:14px; font:700 16px Georgia,serif; }
+    .receipt-total { margin-top:14px; font:700 16px Poppins,Arial,sans-serif; }
     .close-details { float:right; height:34px; padding:0 11px; font-size:10px; }
     @media (max-width:760px) { header { display:block; padding:28px 16px 24px; } .back { display:block; margin-top:20px; } main { padding:0 16px 36px; } .toolbar { display:block; } .filter { margin-top:16px; } input { flex:1; width:auto; } }
   </style>

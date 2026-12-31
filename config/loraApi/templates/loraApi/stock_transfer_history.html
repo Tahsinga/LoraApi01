@@ -2,45 +2,46 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
+  {% load static %}<link rel="stylesheet" href="{% static 'loraApi/fonts.css' %}">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Lora | Stock transfer history</title>
   <style>
     :root { --ink:#182326; --muted:#6d7b7d; --line:#dbe3df; --paper:#f5f7f4; --white:#fff; --teal:#087f78; --teal-dark:#075d5a; --coral:#d95f4d; }
     * { box-sizing:border-box; }
-    body { margin:0; color:var(--ink); background:radial-gradient(circle at 90% 0, #dceee7 0, transparent 34%), linear-gradient(135deg, #f8faf7 0, #edf3ef 100%); font-family:Georgia, 'Times New Roman', serif; }
+    body { margin:0; color:var(--ink); background:radial-gradient(circle at 90% 0, #dceee7 0, transparent 34%), linear-gradient(135deg, #f8faf7 0, #edf3ef 100%); font-family:Poppins,Arial,sans-serif; }
     header { display:flex; justify-content:space-between; align-items:center; gap:20px; max-width:1416px; margin:30px auto 0; padding:22px 28px 18px; border-bottom:1px solid rgba(201,221,213,.8); }
     h1 { margin:0; font-size:26px; font-weight:500; }
     main { max-width:1416px; margin:auto; padding:22px 28px 50px; }
-    .back-link { color:var(--teal-dark); font:700 10px Arial,sans-serif; letter-spacing:.5px; text-decoration:none; text-transform:uppercase; }
+    .back-link { color:var(--teal-dark); font:700 10px Poppins,Arial,sans-serif; letter-spacing:.5px; text-decoration:none; text-transform:uppercase; }
     .panel { padding:22px; background:var(--white); border:1px solid var(--line); box-shadow:0 12px 35px rgba(28,62,54,.06); }
     .filters { display:grid; grid-template-columns:repeat(4,minmax(130px,1fr)) auto auto; align-items:end; gap:12px; margin:0 0 16px; }
-    label { display:grid; gap:6px; color:#435153; font:700 10px Arial,sans-serif; letter-spacing:.7px; text-transform:uppercase; }
-    input, select { width:100%; min-width:0; height:40px; padding:8px 10px; color:var(--ink); background:#fbfcfa; border:1px solid #cbd7d2; border-radius:2px; font:13px Arial,sans-serif; }
+    label { display:grid; gap:6px; color:#435153; font:700 10px Poppins,Arial,sans-serif; letter-spacing:.7px; text-transform:uppercase; }
+    input, select { width:100%; min-width:0; height:40px; padding:8px 10px; color:var(--ink); background:#fbfcfa; border:1px solid #cbd7d2; border-radius:2px; font:13px Poppins,Arial,sans-serif; }
     .product-search-wrap { position:relative; }
     .product-options { position:absolute; top:calc(100% + 4px); right:0; left:0; z-index:5; display:none; max-height:260px; overflow:auto; padding:4px; background:#fff; border:1px solid var(--line); box-shadow:0 8px 20px rgba(28,62,54,.14); }
     .product-options.is-open { display:grid; gap:2px; }
-    .product-option { width:100%; height:auto; padding:9px 10px; color:var(--ink); background:#fff; border-radius:2px; text-align:left; text-transform:none; letter-spacing:0; font:12px Arial,sans-serif; }
+    .product-option { width:100%; height:auto; padding:9px 10px; color:var(--ink); background:#fff; border-radius:2px; text-align:left; text-transform:none; letter-spacing:0; font:12px Poppins,Arial,sans-serif; }
     .product-option:hover, .product-option:focus { color:#fff; background:var(--teal); outline:none; }
     .product-option small { display:block; margin-top:3px; color:var(--muted); font-size:10px; }
     .product-option:hover small, .product-option:focus small { color:#e4f3f0; }
-    .product-options-message { padding:9px 10px; color:var(--muted); font:11px Arial,sans-serif; }
-    button { height:40px; padding:0 14px; color:#fff; background:var(--teal); border:0; border-radius:2px; cursor:pointer; font:700 10px Arial,sans-serif; letter-spacing:.5px; text-transform:uppercase; }
+    .product-options-message { padding:9px 10px; color:var(--muted); font:11px Poppins,Arial,sans-serif; }
+    button { height:40px; padding:0 14px; color:#fff; background:var(--teal); border:0; border-radius:2px; cursor:pointer; font:700 10px Poppins,Arial,sans-serif; letter-spacing:.5px; text-transform:uppercase; }
     button:hover { background:var(--teal-dark); }
     .clear-button { color:var(--ink); background:#e8eeea; }
     .clear-button:hover { background:#dce5df; }
-    .status { min-height:20px; margin:0 0 12px; color:var(--muted); font:12px Arial,sans-serif; }
+    .status { min-height:20px; margin:0 0 12px; color:var(--muted); font:12px Poppins,Arial,sans-serif; }
     .status.error { color:#a53b2e; }
     .table-wrap { overflow-x:auto; border:1px solid var(--line); }
     table { width:100%; min-width:1000px; border-collapse:collapse; }
-    th { padding:10px 11px; color:var(--muted); border-bottom:1px solid var(--line); text-align:left; font:700 9px Arial,sans-serif; letter-spacing:.5px; text-transform:uppercase; white-space:nowrap; }
-    td { padding:10px 11px; border-bottom:1px solid var(--line); font:11px Arial,sans-serif; vertical-align:top; }
+    th { padding:10px 11px; color:var(--muted); border-bottom:1px solid var(--line); text-align:left; font:700 9px Poppins,Arial,sans-serif; letter-spacing:.5px; text-transform:uppercase; white-space:nowrap; }
+    td { padding:10px 11px; border-bottom:1px solid var(--line); font:11px Poppins,Arial,sans-serif; vertical-align:top; }
     tr:last-child td { border-bottom:0; }
     .kind { color:var(--teal-dark); font-weight:700; }
     .status-value { display:inline-block; padding:4px 7px; background:#eef2ef; border-radius:3px; text-transform:capitalize; }
     .status-value.completed { color:#176342; background:#dff2e7; }
     .status-value.failed { color:#a53b2e; background:#f9dfda; }
     .status-value.pending, .status-value.processing { color:#78570b; background:#fff1c7; }
-    .empty { padding:20px; color:var(--muted); font:12px Arial,sans-serif; }
+    .empty { padding:20px; color:var(--muted); font:12px Poppins,Arial,sans-serif; }
     @media (max-width:900px) { .filters { grid-template-columns:repeat(2,minmax(0,1fr)); } }
     @media (max-width:600px) { header { margin-top:14px; padding:18px 14px 14px; } main { padding:14px 12px 30px; } .panel { padding:14px; } .filters { grid-template-columns:1fr; } }
   </style>
