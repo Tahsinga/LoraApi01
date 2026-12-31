@@ -40,6 +40,14 @@ public sealed class BranchSyncDashboardForm : Form
     // Sale days that had a return since they were last sent; they are sent again even if now empty.
     private readonly HashSet<DateTime> _salesDaysToRecheck = new();
     private string? _publishedStockSnapshotBranch;
+    // Heavy scans of Movement run only when something changed (or every few minutes),
+    // not every 30-second poll, so they never slow Quantum's sales and printing.
+    private static readonly TimeSpan ChangedScanEvery = TimeSpan.FromMinutes(2);
+    private static readonly TimeSpan FullScanEvery = TimeSpan.FromMinutes(5);
+    private DateTime? _stockSnapshotAt;
+    private long _stockSnapshotMark = -1;
+    private DateTime? _salesTodayAt;
+    private long _salesTodayMark = -1;
 
     public BranchSyncDashboardForm(ConnectionSettings settings, ConnectionForm connectionForm)
     {
@@ -126,6 +134,7 @@ public sealed class BranchSyncDashboardForm : Form
         {
             using var connection = new SqlConnection(_settings.BuildConnectionString());
             await connection.OpenAsync();
+            await PosSql.PrepareAsync(connection, readOnly: true);
             // The branch row's company first, then the Quantum company record.
             const string companySql = @"
                 SELECT TOP (1) companyId FROM (
@@ -395,7 +404,10 @@ public sealed class BranchSyncDashboardForm : Form
                 AddSyncLog($"[{DateTime.Now:HH:mm:ss}] [POLL] No pending transactions for {branchName}. Transfers={pendingTransfers.Count}, reports={pendingReports.Count}, cancellations={pendingDeletions.Count}.");
             }
 
-            await PublishBranchStockSnapshotAsync(client, branchName);
+            // Right after a command changed stock, send the new balances straight away.
+            var changedStock = pendingDeletions.Count + pendingTransfers.Count + pendingPriceUpdates.Count
+                + pendingProductCreations.Count + pendingProductDeletions.Count > 0;
+            await PublishBranchStockSnapshotAsync(client, branchName, changedStock);
         }
         catch (Exception ex)
         {
@@ -420,7 +432,7 @@ public sealed class BranchSyncDashboardForm : Form
         return Task.FromResult(configuredBranch);
     }
 
-    private async Task PublishBranchStockSnapshotAsync(HttpClient client, string branchName)
+    private async Task PublishBranchStockSnapshotAsync(HttpClient client, string branchName, bool force = false)
     {
         try
         {
@@ -428,10 +440,20 @@ public sealed class BranchSyncDashboardForm : Form
             {
                 _publishedStockStates.Clear();
                 _publishedStockSnapshotBranch = branchName;
+                _stockSnapshotAt = null;
             }
 
             using var connection = new SqlConnection(_settings.BuildConnectionString());
             await connection.OpenAsync();
+            await PosSql.PrepareAsync(connection, readOnly: true);
+            var movementMark = await PosSql.ReadMovementMarkAsync(connection);
+            if (!force && !ScanIsDue(_stockSnapshotAt, _stockSnapshotMark, movementMark))
+            {
+                return;
+            }
+
+            _stockSnapshotAt = DateTime.Now;
+            _stockSnapshotMark = movementMark;
             const string query = @"
                 SELECT p.ProductID, p.ProductDesc, p.ProductCode, p.BarCode, p.SellingPrice,
                     COALESCE(p.TaxRate, 0) AS TaxRate,
@@ -584,6 +606,7 @@ public sealed class BranchSyncDashboardForm : Form
 
             using var connection = new SqlConnection(_settings.BuildConnectionString());
             await connection.OpenAsync();
+            await PosSql.PrepareAsync(connection);
             var productIds = new HashSet<int>();
             var requestedProductIds = products
                 .Where(product => product.product_id > 0 && !string.IsNullOrWhiteSpace(product.product_name))
@@ -751,6 +774,7 @@ public sealed class BranchSyncDashboardForm : Form
         {
             using var connection = new SqlConnection(_settings.BuildConnectionString());
             await connection.OpenAsync();
+            await PosSql.PrepareAsync(connection);
             using (var columnsCommand = new SqlCommand(@"
                 SELECT CASE WHEN COL_LENGTH('dbo.Products', 'IsCase') IS NOT NULL
                     AND COL_LENGTH('dbo.Products', 'CaseQty') IS NOT NULL
@@ -950,6 +974,7 @@ public sealed class BranchSyncDashboardForm : Form
             var commands = payload?.commands ?? new List<PosUserCommand>();
             using var connection = new SqlConnection(_settings.BuildConnectionString());
             await connection.OpenAsync();
+            await PosSql.PrepareAsync(connection);
             if (commands.Count > 0)
             {
                 var coid = await GetQuantumCompanyIdAsync(connection);
@@ -1446,6 +1471,7 @@ public sealed class BranchSyncDashboardForm : Form
         {
             using var connection = new SqlConnection(_settings.BuildConnectionString());
             await connection.OpenAsync();
+            await PosSql.PrepareAsync(connection);
 
             // Execute deletion using trigger data
             string invoiceNum = deletion.invoice ?? "";
@@ -2054,6 +2080,7 @@ public sealed class BranchSyncDashboardForm : Form
     {
         using var connection = new SqlConnection(_settings.BuildConnectionString());
         await connection.OpenAsync();
+        await PosSql.PrepareAsync(connection);
         const string query = @"
             SELECT
                 COALESCE((SELECT SUM(stock.StockBal) FROM [dbo].[ProductStockBalances] AS stock
@@ -2136,11 +2163,12 @@ public sealed class BranchSyncDashboardForm : Form
             AddSyncLog($"[{DateTime.Now:HH:mm:ss}] [STOCK TAKE] Opening POS database with {authenticationMode} authentication for command {transfer.id}.");
         }
         await connection.OpenAsync();
+        await PosSql.PrepareAsync(connection);
         if (isStockTake)
         {
             AddSyncLog($"[{DateTime.Now:HH:mm:ss}] [STOCK TAKE] POS database connection opened for command {transfer.id}.");
         }
-        using (var lockTimeoutCommand = new SqlCommand("SET LOCK_TIMEOUT 15000;", connection)
+        using (var lockTimeoutCommand = new SqlCommand("SET TRANSACTION ISOLATION LEVEL READ COMMITTED; SET LOCK_TIMEOUT 15000; SET DEADLOCK_PRIORITY LOW;", connection)
         {
             CommandTimeout = 5
         })
@@ -2617,6 +2645,7 @@ public sealed class BranchSyncDashboardForm : Form
 
             using var connection = new SqlConnection(_settings.BuildConnectionString());
             await connection.OpenAsync();
+            await PosSql.PrepareAsync(connection);
             const string updateSql = @"
                 UPDATE [dbo].[Products]
                 SET SellingPrice = @sellingPrice
@@ -2699,6 +2728,7 @@ public sealed class BranchSyncDashboardForm : Form
             {
             using var connection = new SqlConnection(_settings.BuildConnectionString());
             await connection.OpenAsync();
+            await PosSql.PrepareAsync(connection);
             using var transaction = connection.BeginTransaction(System.Data.IsolationLevel.Serializable);
             try
             {
@@ -2864,6 +2894,7 @@ public sealed class BranchSyncDashboardForm : Form
         {
             using var connection = new SqlConnection(_settings.BuildConnectionString());
             await connection.OpenAsync();
+            await PosSql.PrepareAsync(connection);
             const string deactivateSql = "UPDATE [dbo].[Products] SET IsActive = 0 WHERE ProductID = @productId;";
             using var command = new SqlCommand(deactivateSql, connection);
             command.Parameters.AddWithValue("@productId", productDeletion.product_id);
@@ -2905,6 +2936,7 @@ public sealed class BranchSyncDashboardForm : Form
         {
             using var connection = new SqlConnection(_settings.BuildConnectionString());
             await connection.OpenAsync();
+            await PosSql.PrepareAsync(connection);
 
             int totalDeletedRows = 0;
 
@@ -3036,6 +3068,7 @@ public sealed class BranchSyncDashboardForm : Form
         {
             using var connection = new SqlConnection(_settings.BuildConnectionString());
             await connection.OpenAsync();
+            await PosSql.PrepareAsync(connection);
             (success, error) = await ReceiptPrinter.TryPrintInvoiceReprintAsync(
                 _settings.PrinterName,
                 _settings.BuildConnectionString(),
@@ -3069,6 +3102,7 @@ public sealed class BranchSyncDashboardForm : Form
     {
         using var connection = new SqlConnection(_settings.BuildConnectionString());
         connection.Open();
+        PosSql.Prepare(connection, readOnly: true);
         const string query = @"
                             WITH SaleLines AS (
                                 SELECT
@@ -3152,6 +3186,7 @@ public sealed class BranchSyncDashboardForm : Form
     {
         using var connection = new SqlConnection(_settings.BuildConnectionString());
         connection.Open();
+        PosSql.Prepare(connection, readOnly: true);
         const string query = @"
             SELECT
                 CAST(m.InvoiceNum AS nvarchar(100)) AS InvoiceNumber,
@@ -3231,6 +3266,18 @@ public sealed class BranchSyncDashboardForm : Form
                 daysBack = SalesDaysHourlyDays;
             }
 
+            if (daysBack == 0 && _salesDaysToRecheck.Count == 0)
+            {
+                var movementMark = await ReadMovementMarkAsync();
+                if (!ScanIsDue(_salesTodayAt, _salesTodayMark, movementMark))
+                {
+                    return;
+                }
+
+                _salesTodayMark = movementMark;
+            }
+
+            _salesTodayAt = DateTime.Now;
             var saleDates = Enumerable.Range(0, daysBack + 1).Select(back => today.AddDays(-back)).ToList();
             if (daysBack > 0)
             {
@@ -3304,11 +3351,35 @@ public sealed class BranchSyncDashboardForm : Form
         }
     }
 
+    /// <summary>
+    /// Whether a heavy Movement scan should run now: when something new was entered at least
+    /// two minutes after the last scan, and anyway every five minutes.
+    /// </summary>
+    private static bool ScanIsDue(DateTime? lastScanAt, long lastMark, long currentMark)
+    {
+        if (lastScanAt is null)
+        {
+            return true;
+        }
+
+        var sinceLast = DateTime.Now - lastScanAt.Value;
+        return sinceLast >= FullScanEvery || (currentMark != lastMark && sinceLast >= ChangedScanEvery);
+    }
+
+    private async Task<long> ReadMovementMarkAsync()
+    {
+        using var connection = new SqlConnection(_settings.BuildConnectionString());
+        await connection.OpenAsync();
+        await PosSql.PrepareAsync(connection, readOnly: true);
+        return await PosSql.ReadMovementMarkAsync(connection);
+    }
+
     /// <summary>The days whose sales were cancelled (credit notes) on or after a date.</summary>
     private List<DateTime> LoadRecentlyCancelledSaleDays(string branchName, DateTime since)
     {
         using var connection = new SqlConnection(_settings.BuildConnectionString());
         connection.Open();
+        PosSql.Prepare(connection, readOnly: true);
         const string query = @"
             SELECT DISTINCT m.TranDate
             FROM [dbo].[Movement] AS m
