@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Lora | Products sold</title>
-  {% load static %}<link rel="stylesheet" href="{% static 'loraApi/fonts.css' %}"><script src="{% static 'loraApi/loading.js' %}"></script><script src="{% static 'loraApi/popup.js' %}"></script>
+  {% load static %}<link rel="stylesheet" href="{% static 'loraApi/fonts.css' %}"><link rel="stylesheet" href="{% static 'loraApi/tables.css' %}"><script src="{% static 'loraApi/loading.js' %}"></script><script src="{% static 'loraApi/popup.js' %}"></script>
   <style>
     :root { --ink:#182326; --muted:#6d7b7d; --line:#dbe3df; --paper:#f5f7f4; --white:#fff; --teal:#087f78; --teal-dark:#075d5a; --coral:#d95f4d; --amber:#9a6412; --soft:#eef6f2; }
     * { box-sizing:border-box; }
@@ -240,7 +240,7 @@
     return `<article class="receipt${r.returned ? ' returned' : ''}" id="r-${esc(r.date)}-${esc(r.invoice)}">
       <div class="r-head"><span class="r-no">#${esc(r.invoice)}${r.returned ? '<span class="badge">Returned</span>' : ''}</span><span class="r-when">${esc(day(r.date))}${r.time ? '<br>' + esc(clock(r.time)) : ''}</span></div>
       <div class="r-by">Sold by ${esc(r.cashier)}</div>
-      <table class="r-lines">${r.lines.map(l => `<tr class="${l.match ? 'hit' : ''}${l.returned ? ' ret' : ''}"><td class="q">${qty(l.quantity)} ×</td><td>${highlight(l.name)}${l.returned ? ' (returned)' : ''}</td><td class="a">${money(l.total_usd)}</td></tr>`).join('')}</table>
+      <table class="r-lines no-grid">${r.lines.map(l => `<tr class="${l.match ? 'hit' : ''}${l.returned ? ' ret' : ''}"><td class="q">${qty(l.quantity)} ×</td><td>${highlight(l.name)}${l.returned ? ' (returned)' : ''}</td><td class="a">${money(l.total_usd)}</td></tr>`).join('')}</table>
       <div class="r-total"><span>${qty(r.items)} item${Number(r.items) === 1 ? '' : 's'}</span><span>${money(r.total_usd)}</span></div>
     </article>`;
   }

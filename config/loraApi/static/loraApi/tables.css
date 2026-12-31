@@ -1,0 +1,10 @@
+/* Spreadsheet grid for Lora tables (every page but Main stock): a line between every
+   column and row, a shaded header row, light stripes and a hover highlight.
+   Add class="no-grid" to a table that should not get it (e.g. a printed receipt). */
+table:not(.no-grid) { border-collapse:collapse !important; border:1px solid #c9d8d1 !important; }
+table:not(.no-grid) th, table:not(.no-grid) td { border:1px solid #dbe5e0 !important; }
+table:not(.no-grid) > thead th { border-bottom:2px solid #c9d8d1 !important; }
+/* Colours have no weight, so a page's own header or row colours still win. */
+:where(table:not(.no-grid)) :where(thead th) { background:#f1f6f3; }
+:where(table:not(.no-grid)) :where(tbody tr:nth-child(even) td) { background:#fafcfb; }
+:where(table:not(.no-grid)) :where(tbody tr:hover td) { background:#f0f7f4; }
