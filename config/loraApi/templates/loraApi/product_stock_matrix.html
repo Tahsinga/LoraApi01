@@ -87,21 +87,7 @@
 </head>
 <body>
 <div class="shell">
-  <header>
-    <div class="page-title"><p class="eyebrow">Lora operations</p><h1>Branch stock matrix</h1></div>
-    <nav class="nav" aria-label="Main navigation">
-      <a class="nav-link" href="/stock/">Main stock</a>
-      <a class="nav-link" href="/stock/product-matrix/" aria-current="page">Branch stock matrix</a>
-      <a class="nav-link" href="/stock/movement-adjustments/">Movement adjustments</a>
-      <a class="nav-link" href="/stock/movements/history/">Product movements</a>
-      <a class="nav-link" href="/products/deleted/">Deleted products</a>
-      <a class="nav-link" href="/products/renamed/">Renamed products</a>
-      <a class="nav-link" href="/sales/reports/">Sales reports</a><a class="nav-link" href="/sales/products/">Products sold</a><a class="nav-link" href="/">Sale control</a>
-      <a class="nav-link" href="/history/">Cancellation history</a>
-      {% if user.is_superuser %}<a class="nav-link" href="/users/">User accounts</a>{% endif %}
-      <form method="post" action="/logout/" class="logout-form">{% csrf_token %}<button class="logout-button" type="submit">Sign out</button></form>
-    </nav>
-  </header>
+  {% include 'loraApi/_topbar.html' with title='Branch stock matrix' %}
   <main>
     <p class="intro">Current product quantities for branches that are online. Select an update type before editing: stocktakes replace the count, while additions show current stock plus the amount entered.</p>
     <section class="panel">

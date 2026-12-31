@@ -47,10 +47,7 @@
   </style>
 </head>
 <body>
-  <header>
-    <h1>Stock transfer history</h1>
-    <a class="back-link" href="/stock/">Back to main stock</a>
-  </header>
+  {% include 'loraApi/_topbar.html' with title='Stock transfer history' %}
   <main>
     <section class="panel" aria-label="Stock transfer history">
       <form class="filters" id="transfer-filters">

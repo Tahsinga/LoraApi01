@@ -53,10 +53,7 @@
 </head>
 <body>
 <div class="shell">
-  <header>
-    <div><p class="eyebrow">Lora operations</p><h1>Cancellation history</h1></div>
-    <div><a class="back" href="/">Back to sale control</a>{% if user.is_superuser %} <a class="back" href="/users/">User accounts</a>{% endif %}<form method="post" action="/logout/" class="logout-form">{% csrf_token %}<button type="submit" class="logout-button">Sign out</button></form></div>
-  </header>
+  {% include 'loraApi/_topbar.html' with title='Cancellation history' %}
   <main>
     <div class="toolbar">
       <p id="summary">Loading saved cancellations...</p>

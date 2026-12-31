@@ -46,7 +46,7 @@
 </head>
 <body>
 <div class="shell">
-  <header><div><p class="eyebrow">Lora administration</p><h1>User accounts</h1></div><div class="header-actions"><a href="/">Back to sale control</a><form method="post" action="/logout/" class="logout-form">{% csrf_token %}<button type="submit" class="logout-button">Sign out</button></form></div></header>
+  {% include 'loraApi/_topbar.html' with title='User accounts' %}
   <main>
     {% if message %}<p class="notice">{{ message }}</p>{% endif %}
     {% if error %}<p class="error">{{ error }}</p>{% endif %}

@@ -1,0 +1,20 @@
+/* The Lora top bar, the same on every page (taken from Main stock). */
+header.lora-top { display:flex; justify-content:space-between; align-items:center; gap:24px; position:static; width:auto; max-width:1416px; margin:42px auto 0; padding:26px 28px 20px; color:#182326; background:transparent; border:0; border-bottom:1px solid rgba(201,221,213,.8); border-radius:0; box-shadow:none; box-sizing:border-box; }
+.lora-top .page-title { flex-shrink:0; margin:0; padding:0; }
+.lora-top .eyebrow { margin:0 0 7px; color:#087f78; font:700 10px/1.2 Poppins,Arial,sans-serif; letter-spacing:1.5px; text-transform:uppercase; }
+.lora-top h1 { margin:0; color:#182326; font:500 28px/1 Poppins,Arial,sans-serif; letter-spacing:normal; text-transform:none; white-space:nowrap; }
+.lora-top .nav { display:flex; align-items:center; gap:3px; flex-wrap:wrap; justify-content:flex-end; margin:0; padding:5px; background:rgba(231,242,238,.86); border:1px solid #d6e6e0; border-radius:7px; box-shadow:none; }
+.lora-top .nav-link { display:inline-block; margin:0; padding:9px 10px; color:#075d5a; background:transparent; border:0; border-radius:4px; font:700 10px Poppins,Arial,sans-serif; letter-spacing:normal; text-decoration:none; text-transform:uppercase; white-space:nowrap; }
+.lora-top .nav-link[aria-current="page"] { color:#fff; background:#087f78; }
+.lora-top .nav-link[aria-current="page"]:hover { color:#fff; background:#075d5a; }
+.lora-top .nav-link:not([aria-current="page"]):hover { color:#d95f4d; background:#fff; }
+.lora-top .logout-form { display:inline; margin:0; padding:0; }
+.lora-top .logout-button { height:auto; margin:0; padding:9px 10px; color:#9c352b; background:transparent; border:0; border-left:1px solid #c9ddd5; border-radius:0; box-shadow:none; cursor:pointer; font:700 10px Poppins,Arial,sans-serif; letter-spacing:normal; text-transform:uppercase; white-space:nowrap; }
+.lora-top .logout-button:hover { color:#76271f; background:#fbe9e6; }
+@media (max-width:760px) {
+  header.lora-top { display:grid; gap:16px; margin-top:22px; padding:21px 14px 15px; }
+  .lora-top h1 { font-size:26px; white-space:normal; }
+  .lora-top .nav { justify-content:flex-start; }
+  .lora-top .nav-link, .lora-top .logout-button { padding:9px 8px; font-size:9px; }
+}
+@media print { header.lora-top { display:none; } }

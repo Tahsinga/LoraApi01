@@ -39,10 +39,7 @@
 </head>
 <body>
 <div class="shell">
-  <header>
-    <div><p class="eyebrow">Lora operations</p><h1>Bandwidth</h1></div>
-    <a href="/">Back to sale control</a>
-  </header>
+  {% include 'loraApi/_topbar.html' with title='Bandwidth' %}
   <main>
     <section id="bandwidth-details" class="summary" aria-label="Today's API bandwidth">
       <div class="metric"><span>API data received today</span><strong data-bandwidth-bytes>0 B</strong></div>
