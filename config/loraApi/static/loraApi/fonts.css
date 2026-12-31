@@ -1,0 +1,6 @@
+/* Poppins, hosted here so pages never wait for another site.
+   Copyright 2020 The Poppins Project Authors (https://github.com/itfoundry/Poppins).
+   SIL Open Font License 1.1: https://openfontlicense.org */
+@font-face { font-family:'Poppins'; font-style:normal; font-weight:400; font-display:swap; src:url('fonts/Poppins-Regular.woff2') format('woff2'); }
+@font-face { font-family:'Poppins'; font-style:normal; font-weight:500; font-display:swap; src:url('fonts/Poppins-Medium.woff2') format('woff2'); }
+@font-face { font-family:'Poppins'; font-style:normal; font-weight:700; font-display:swap; src:url('fonts/Poppins-Bold.woff2') format('woff2'); }
