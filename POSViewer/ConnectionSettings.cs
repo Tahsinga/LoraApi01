@@ -86,6 +86,8 @@ public sealed class ConnectionSettings
         {
             DataSource = Server,
             InitialCatalog = Database,
+            // Shows as this name in SQL Server when looking for what is holding the database.
+            ApplicationName = "Lora POSViewer",
             IntegratedSecurity = IntegratedSecurity,
             Encrypt = true,
             TrustServerCertificate = true

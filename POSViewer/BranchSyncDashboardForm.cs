@@ -40,6 +40,8 @@ public sealed class BranchSyncDashboardForm : Form
     // Sale days that had a return since they were last sent; they are sent again even if now empty.
     private readonly HashSet<DateTime> _salesDaysToRecheck = new();
     private string? _publishedStockSnapshotBranch;
+    private readonly MovementBalanceCache _movementBalances = new();
+    private readonly SalesDayPlan _salesDayPlan = new();
 
     public BranchSyncDashboardForm(ConnectionSettings settings, ConnectionForm connectionForm)
     {
@@ -221,7 +223,6 @@ public sealed class BranchSyncDashboardForm : Form
 
             await SyncPosUsersAsync(client, branchName);
             await PrintSalesReportJobsAsync(client, branchName);
-            await PublishSalesDaysAsync(client, branchName);
             if (await _updater.CheckAsync(client, apiBaseUrl, branchName, message => AddSyncLog($"[{DateTime.Now:HH:mm:ss}] {message}")))
             {
                 // The installer waits for POSViewer to close, installs, then starts it again.
@@ -396,6 +397,8 @@ public sealed class BranchSyncDashboardForm : Form
             }
 
             await PublishBranchStockSnapshotAsync(client, branchName);
+            // After the stock read, which tells whether today's sales changed.
+            await PublishSalesDaysAsync(client, branchName);
         }
         catch (Exception ex)
         {
@@ -420,26 +423,81 @@ public sealed class BranchSyncDashboardForm : Form
         return Task.FromResult(configuredBranch);
     }
 
+    /// <summary>
+    /// Brings the movement balances up to date. This is the balance Quantum's Product Movement screen
+    /// shows (dbo.StockBalByEntryNo): every stock-in minus every stock-out, TranCode 4 excluded.
+    /// </summary>
+    private async Task RefreshMovementBalancesAsync(SqlConnection connection, string branchName)
+    {
+        var full = _movementBalances.NeedsFullLoad(DateTime.Now);
+        // MAXDOP 1: leave the other processor cores to Quantum.
+        var query = $@"
+            SELECT movement.ProductID,
+                SUM(CASE WHEN movement.TranCode IS NULL OR movement.TranCode = 4 THEN 0
+                    WHEN movement.IsStockIn = 1 THEN COALESCE(movement.Quantity, 0)
+                    ELSE -COALESCE(movement.Quantity, 0) END) AS MovementBalance,
+                MAX(movement.EntryNo) AS LastEntryNo
+            FROM [dbo].[Movement] AS movement
+            WHERE movement.coid = @companyId
+                AND movement.branch = @branch
+                AND movement.ProductID IS NOT NULL
+                {(full ? string.Empty : "AND movement.EntryNo > @lastEntryNo")}
+            GROUP BY movement.ProductID
+            OPTION (MAXDOP 1);";
+        using var command = new SqlCommand(query, connection) { CommandTimeout = BranchSqlCommandTimeoutSeconds };
+        command.Parameters.AddWithValue("@companyId", BranchCompanyId);
+        command.Parameters.AddWithValue("@branch", branchName);
+        if (!full)
+        {
+            command.Parameters.AddWithValue("@lastEntryNo", _movementBalances.LastEntryNo);
+        }
+
+        var rows = new List<(int ProductId, decimal Quantity, long LastEntryNo)>();
+        using (var reader = await command.ExecuteReaderAsync())
+        {
+            while (await reader.ReadAsync())
+            {
+                rows.Add((
+                    Convert.ToInt32(reader["ProductID"], CultureInfo.InvariantCulture),
+                    Convert.ToDecimal(reader["MovementBalance"], CultureInfo.InvariantCulture),
+                    Convert.ToInt64(reader["LastEntryNo"], CultureInfo.InvariantCulture)));
+            }
+        }
+
+        if (full)
+        {
+            _movementBalances.ApplyFull(rows, DateTime.Now);
+        }
+        else
+        {
+            _movementBalances.ApplyNew(rows);
+        }
+    }
+
     private async Task PublishBranchStockSnapshotAsync(HttpClient client, string branchName)
     {
+        _salesDayPlan.TodayState = null;
         try
         {
             if (!string.Equals(_publishedStockSnapshotBranch, branchName, StringComparison.OrdinalIgnoreCase))
             {
                 _publishedStockStates.Clear();
+                _movementBalances.Reset();
                 _publishedStockSnapshotBranch = branchName;
             }
 
             using var connection = new SqlConnection(_settings.BuildConnectionString());
             await connection.OpenAsync();
+            await RefreshMovementBalancesAsync(connection, branchName);
             const string query = @"
                 SELECT p.ProductID, p.ProductDesc, p.ProductCode, p.BarCode, p.SellingPrice,
                     COALESCE(p.TaxRate, 0) AS TaxRate,
                     COALESCE(p.Cost, 0) AS Cost,
                     COALESCE(branch_stock.AvailableQuantity, 0) AS AvailableQuantity,
-                    COALESCE(movement_stock.MovementBalance, 0) AS MovementBalance,
                     COALESCE(daily_movements.SoldQuantity, 0) AS SoldQuantity,
-                    COALESCE(daily_movements.ReceivedQuantity, 0) AS ReceivedQuantity
+                    COALESCE(daily_movements.ReceivedQuantity, 0) AS ReceivedQuantity,
+                    COALESCE(daily_movements.LineCount, 0) AS LineCount,
+                    COALESCE(daily_movements.CancelledCount, 0) AS CancelledCount
                 FROM [dbo].[Products] AS p
                 OUTER APPLY (
                     SELECT SUM(stock.StockBal) AS AvailableQuantity
@@ -448,34 +506,25 @@ public sealed class BranchSyncDashboardForm : Form
                         AND stock.coid = @companyId
                         AND stock.branch = @branch
                 ) AS branch_stock
-                -- The balance Quantum's Product Movement screen shows (dbo.StockBalByEntryNo):
-                -- every stock-in minus every stock-out at this branch, TranCode 4 excluded.
-                -- Sent beside the stock balance so the website shows both.
-                LEFT JOIN (
-                    SELECT movement.ProductID,
-                        SUM(CASE WHEN movement.IsStockIn = 1 THEN COALESCE(movement.Quantity, 0) ELSE -COALESCE(movement.Quantity, 0) END) AS MovementBalance
-                    FROM [dbo].[Movement] AS movement
-                    WHERE movement.coid = @companyId
-                        AND movement.branch = @branch
-                        AND movement.TranCode <> 4
-                    GROUP BY movement.ProductID
-                ) AS movement_stock ON movement_stock.ProductID = p.ProductID
                 LEFT JOIN (
                     SELECT movement.ProductID,
                         SUM(CASE WHEN movement.TranCode = 3 AND (movement.DateCancelled IS NULL OR movement.DateCancelled = 0) THEN ABS(COALESCE(movement.Quantity, 0)) ELSE 0 END) AS SoldQuantity,
-                        SUM(CASE WHEN movement.TranCode = 1 THEN ABS(COALESCE(movement.Quantity, 0)) ELSE 0 END) AS ReceivedQuantity
+                        SUM(CASE WHEN movement.TranCode = 1 THEN ABS(COALESCE(movement.Quantity, 0)) ELSE 0 END) AS ReceivedQuantity,
+                        COUNT(*) AS LineCount,
+                        SUM(CASE WHEN movement.TranCode = 4 OR ISNULL(movement.DateCancelled, 0) <> 0 THEN 1 ELSE 0 END) AS CancelledCount
                     FROM [dbo].[Movement] AS movement
                     WHERE movement.coid = @companyId
                         AND movement.branch = @branch
                         AND movement.TranDate = @movementDate
-                        AND movement.TranCode IN (1, 3)
+                        AND movement.TranCode IN (1, 3, 4)
                     GROUP BY movement.ProductID
                 ) AS daily_movements ON daily_movements.ProductID = p.ProductID
                 WHERE p.ProductID IS NOT NULL
                     AND p.IsActive = 1
                     AND p.ProductDesc IS NOT NULL
-                    AND LTRIM(RTRIM(p.ProductDesc)) <> '';";
-            using var command = new SqlCommand(query, connection);
+                    AND LTRIM(RTRIM(p.ProductDesc)) <> ''
+                OPTION (MAXDOP 1);";
+            using var command = new SqlCommand(query, connection) { CommandTimeout = BranchSqlCommandTimeoutSeconds };
             command.Parameters.AddWithValue("@companyId", BranchCompanyId);
             command.Parameters.AddWithValue("@branch", branchName);
             var movementDate = DateTime.Now.Date;
@@ -484,6 +533,9 @@ public sealed class BranchSyncDashboardForm : Form
             command.Parameters.AddWithValue("@movementDate", movementDateNumber);
 
             var products = new List<object>();
+            decimal todaySold = 0;
+            var todayLines = 0;
+            var todayCancelled = 0;
             var changedStates = new Dictionary<int, (decimal Balance, decimal Sold, decimal Received, string Date, string Name, decimal Cost, decimal MovementBalance)>();
             using (var reader = await command.ExecuteReaderAsync())
             {
@@ -491,7 +543,7 @@ public sealed class BranchSyncDashboardForm : Form
                 {
                     var productId = Convert.ToInt32(reader["ProductID"], CultureInfo.InvariantCulture);
                     var availableQuantity = Convert.ToDecimal(reader["AvailableQuantity"], CultureInfo.InvariantCulture);
-                    var movementBalance = Math.Round(Convert.ToDecimal(reader["MovementBalance"], CultureInfo.InvariantCulture), 0, MidpointRounding.AwayFromZero);
+                    var movementBalance = Math.Round(_movementBalances.Get(productId), 0, MidpointRounding.AwayFromZero);
                     var soldQuantity = Convert.ToDecimal(reader["SoldQuantity"], CultureInfo.InvariantCulture);
                     var receivedQuantity = Convert.ToDecimal(reader["ReceivedQuantity"], CultureInfo.InvariantCulture);
                     // The name is part of the state so a rename applied from the website is reported back
@@ -501,10 +553,16 @@ public sealed class BranchSyncDashboardForm : Form
                     // Cost is in the state too, so a cost saved on the website is reported back once applied.
                     var costPrice = Math.Round(Convert.ToDecimal(reader["Cost"], CultureInfo.InvariantCulture), 2, MidpointRounding.AwayFromZero);
                     var currentState = (availableQuantity, soldQuantity, receivedQuantity, movementDateText, productName, costPrice, movementBalance);
-                    if (_publishedStockStates.TryGetValue(productId, out var previousState)
-                        && previousState == currentState)
+                    todaySold += soldQuantity;
+                    todayLines += Convert.ToInt32(reader["LineCount"], CultureInfo.InvariantCulture);
+                    todayCancelled += Convert.ToInt32(reader["CancelledCount"], CultureInfo.InvariantCulture);
+                    if (_publishedStockStates.TryGetValue(productId, out var previousState))
                     {
-                        continue;
+                        if (previousState == currentState)
+                        {
+                            continue;
+                        }
+                        _movementBalances.Compare(previousState.Balance, availableQuantity, previousState.MovementBalance, movementBalance);
                     }
 
                     products.Add(new
@@ -524,6 +582,8 @@ public sealed class BranchSyncDashboardForm : Form
                     changedStates[productId] = currentState;
                 }
             }
+
+            _salesDayPlan.TodayState = string.Create(CultureInfo.InvariantCulture, $"{movementDateText}|{todayLines}|{todaySold}|{todayCancelled}");
 
             if (products.Count == 0)
             {
@@ -2140,7 +2200,7 @@ public sealed class BranchSyncDashboardForm : Form
         {
             AddSyncLog($"[{DateTime.Now:HH:mm:ss}] [STOCK TAKE] POS database connection opened for command {transfer.id}.");
         }
-        using (var lockTimeoutCommand = new SqlCommand("SET LOCK_TIMEOUT 15000;", connection)
+        using (var lockTimeoutCommand = new SqlCommand("SET LOCK_TIMEOUT 15000; SET DEADLOCK_PRIORITY LOW;", connection)
         {
             CommandTimeout = 5
         })
@@ -2151,9 +2211,23 @@ public sealed class BranchSyncDashboardForm : Form
         try
         {
             var commandMarker = $"PV:{transfer.id}";
+            // Only this command is locked, by name. Locking the Movement rows searched below held the
+            // whole table (OtherDetail has no index), and Quantum could not print or sell meanwhile.
+            using (var commandLock = new SqlCommand(@"
+                DECLARE @result int;
+                EXEC @result = sp_getapplock @Resource = @commandMarker, @LockMode = 'Exclusive', @LockOwner = 'Transaction', @LockTimeout = 15000;
+                SELECT @result;", connection, transaction) { CommandTimeout = BranchSqlCommandTimeoutSeconds })
+            {
+                commandLock.Parameters.Add("@commandMarker", SqlDbType.NVarChar, 255).Value = commandMarker;
+                if (Convert.ToInt32(await commandLock.ExecuteScalarAsync(), CultureInfo.InvariantCulture) < 0)
+                {
+                    throw new InvalidOperationException($"Command {transfer.id} is already being processed.");
+                }
+            }
+
             const string existingMovementSql = @"
                 SELECT TOP (1) EntryNo
-                FROM [dbo].[Movement] WITH (UPDLOCK, HOLDLOCK)
+                FROM [dbo].[Movement]
                 WHERE OtherDetail = @commandMarker
                   AND ProductID = @productId
                   AND coid = @coid
@@ -2205,12 +2279,16 @@ public sealed class BranchSyncDashboardForm : Form
                 productCost = Convert.ToDecimal(cost, CultureInfo.InvariantCulture);
             }
 
+            // Hold this product's stock (no other product's) until the command is saved, so a sale of it
+            // cannot slip in between reading the balance and writing the movement.
+            var lockedBalance = await GetLockedStockTableBalanceAsync(connection, transaction, transfer.product_id, branchName);
+
             if (isStockTake && transfer.live_balance)
             {
                 // Adjust all: use the stock as it is right now, not the number saved on the
                 // website when the button was pressed, so sales made while this command waited
-                // are kept. Read (and lock) the stock table before it is rebuilt below.
-                var liveBalance = await GetLockedStockTableBalanceAsync(connection, transaction, transfer.product_id, branchName);
+                // are kept. It was read (and locked) above, before it is rebuilt below.
+                var liveBalance = lockedBalance;
                 var undone = 0m;
                 if (!string.IsNullOrWhiteSpace(transfer.repair_of))
                 {
@@ -2415,7 +2493,7 @@ public sealed class BranchSyncDashboardForm : Form
     {
         const string query = @"
             SELECT COALESCE(SUM(StockBal), 0)
-            FROM [dbo].[ProductStockBalances] WITH (UPDLOCK, HOLDLOCK)
+            FROM [dbo].[ProductStockBalances] WITH (UPDLOCK, ROWLOCK)
             WHERE ProductID = @productId
                 AND coid = @coid
                 AND branch = @branch;";
@@ -3201,7 +3279,7 @@ public sealed class BranchSyncDashboardForm : Form
 
     /// <summary>
     /// Sends each day's end-of-day report figures to Lora when they changed, so the Sales reports page
-    /// can show and print them for any day. Earlier days are checked at start-up and then hourly: a
+    /// can show and print them for any day. Earlier days are checked at start-up and then hourly, a few per sync: a
     /// credit note comes off the day of the original sale, and this PC may have been off.
     /// </summary>
     private async Task PublishSalesDaysAsync(HttpClient client, string branchName)
@@ -3218,6 +3296,7 @@ public sealed class BranchSyncDashboardForm : Form
             {
                 _publishedSalesDays.Clear();
                 _publishedSalesDaysBranch = branchName;
+                _salesDayPlan.Reset();
                 _salesDaysHistoryCheckedAt = null;
             }
 
@@ -3231,7 +3310,6 @@ public sealed class BranchSyncDashboardForm : Form
                 daysBack = SalesDaysHourlyDays;
             }
 
-            var saleDates = Enumerable.Range(0, daysBack + 1).Select(back => today.AddDays(-back)).ToList();
             if (daysBack > 0)
             {
                 // Sales cancelled in the last week (at the till or from Lora), whatever day they were made on.
@@ -3239,10 +3317,17 @@ public sealed class BranchSyncDashboardForm : Form
                 {
                     _salesDaysToRecheck.Add(cancelledDay);
                 }
+                _salesDayPlan.QueueEarlier(Enumerable.Range(1, daysBack).Select(back => today.AddDays(-back)));
+                _salesDaysHistoryCheckedAt = DateTime.Now;
             }
 
             var recheck = _salesDaysToRecheck.ToList();
-            saleDates.AddRange(recheck.Where(date => !saleDates.Contains(date)));
+            _salesDayPlan.QueueEarlier(recheck.Where(date => date != today));
+            var saleDates = _salesDayPlan.Next(DateTime.Now);
+            if (recheck.Contains(today) && !saleDates.Contains(today))
+            {
+                saleDates.Insert(0, today);
+            }
             var sentDays = 0;
             foreach (var saleDate in saleDates)
             {
@@ -3253,6 +3338,7 @@ public sealed class BranchSyncDashboardForm : Form
                 if (summary.cashiers.Count == 0 && previouslySent is null && !hadReturn)
                 {
                     // Nothing sold: never clear what Lora has because this database is empty.
+                    _salesDayPlan.Done(saleDate, DateTime.Now);
                     continue;
                 }
 
@@ -3268,6 +3354,7 @@ public sealed class BranchSyncDashboardForm : Form
                 if (payload == previouslySent)
                 {
                     _salesDaysToRecheck.Remove(saleDate);
+                    _salesDayPlan.Done(saleDate, DateTime.Now);
                     continue;
                 }
 
@@ -3281,12 +3368,12 @@ public sealed class BranchSyncDashboardForm : Form
 
                 _publishedSalesDays[saleDate] = payload;
                 _salesDaysToRecheck.Remove(saleDate);
+                _salesDayPlan.Done(saleDate, DateTime.Now);
                 sentDays++;
             }
 
             if (daysBack > 0)
             {
-                _salesDaysHistoryCheckedAt = DateTime.Now;
                 foreach (var oldDate in _publishedSalesDays.Keys.Where(date => date < today.AddDays(-SalesDaysStartupDays)).ToList())
                 {
                     _publishedSalesDays.Remove(oldDate);
