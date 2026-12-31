@@ -10,8 +10,14 @@ internal sealed class TrayApplicationContext : ApplicationContext
     private readonly ConnectionForm _connectionForm;
     private bool _exitRequested;
 
+    internal static TrayApplicationContext? Current { get; private set; }
+
+    /// <summary>Closes POSViewer so an update can be installed.</summary>
+    internal void ExitForUpdate() => ExitApplication();
+
     public TrayApplicationContext()
     {
+        Current = this;
         RegisterStartup();
         _contextMenu = new ContextMenuStrip();
         _contextMenu.Items.Add("Continue", null, (_, _) => ShowApplication());

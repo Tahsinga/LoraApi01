@@ -21,6 +21,7 @@ public sealed class BranchSyncDashboardForm : Form
     private readonly ListBox _syncQueueListBox = new();
     private readonly Label _statusLabel = new();
     private readonly Button _syncNowButton = new();
+    private readonly PosViewerUpdater _updater = new();
     private readonly Button _backButton = new();
     private readonly System.Windows.Forms.Timer _autoPollTimer = new();
     private readonly SemaphoreSlim _syncGate = new(1, 1);
@@ -45,7 +46,7 @@ public sealed class BranchSyncDashboardForm : Form
         _settings = settings;
         _connectionForm = connectionForm;
 
-        Text = "Branch Sync Dashboard";
+        Text = $"Branch Sync Dashboard - POSViewer {PosViewerUpdater.CurrentVersion}";
         StartPosition = FormStartPosition.CenterScreen;
         FormBorderStyle = FormBorderStyle.FixedSingle;
         MaximizeBox = false;
@@ -221,6 +222,12 @@ public sealed class BranchSyncDashboardForm : Form
             await SyncPosUsersAsync(client, branchName);
             await PrintSalesReportJobsAsync(client, branchName);
             await PublishSalesDaysAsync(client, branchName);
+            if (await _updater.CheckAsync(client, apiBaseUrl, branchName, message => AddSyncLog($"[{DateTime.Now:HH:mm:ss}] {message}")))
+            {
+                // The installer waits for POSViewer to close, installs, then starts it again.
+                BeginInvoke(() => TrayApplicationContext.Current?.ExitForUpdate());
+                return;
+            }
             
             // Poll for pending deletions specific to this branch
             var branchFilter = $"?branch={Uri.EscapeDataString(branchName)}&live=1";

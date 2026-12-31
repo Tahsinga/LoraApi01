@@ -23,3 +23,6 @@ config/db.sqlite3-wal
 config/loraApi/runtime_state.json
 *.log
 .env
+
+# POSViewer installers uploaded for branch updates
+posviewer-updates/

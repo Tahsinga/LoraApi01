@@ -5,6 +5,7 @@ import json
 import os
 import time
 import uuid
+from pathlib import Path
 from contextlib import nullcontext
 from datetime import datetime, timedelta
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
@@ -20,14 +21,14 @@ from django.core.cache import cache
 from django.db import OperationalError, ProgrammingError, close_old_connections, connection, transaction
 from django.db.models import Count, BigIntegerField, Case, DateTimeField, F, IntegerField, Max, Min, OuterRef, Q, Subquery, Sum, Value, When
 from django.db.models.functions import Cast, Coalesce, Substr
-from django.http import JsonResponse, HttpResponse
+from django.http import FileResponse, JsonResponse, HttpResponse
 from django.shortcuts import render
 from django.utils import timezone
 from django.utils.dateparse import parse_date, parse_datetime, parse_time
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.gzip import gzip_page
 
-from .models import BranchApiKey, BranchSaleLine, BranchSalesDay, SalesReportPrint, BranchCaseReport, BranchCaseSetting, BranchPosReport, BranchPosUser, BranchShift, PosUserCommand, ProductCaseLink, BranchHeartbeat, BranchProductRemoval, BranchVisibility, DeletedProductSighting, DeletionRecord, InvoiceReprintRequest, MainStockBalance, ProductCatalog, ProductDeletionRequest, ProductIdCounter, ProductRename, ProductRenameBranch, RenameIgnoredBranch, SalesReportRequest, SalesReportSchedule, StockMovement, StockTransfer
+from .models import PosViewerBranchUpdate, PosViewerRelease, BranchApiKey, BranchSaleLine, BranchSalesDay, SalesReportPrint, BranchCaseReport, BranchCaseSetting, BranchPosReport, BranchPosUser, BranchShift, PosUserCommand, ProductCaseLink, BranchHeartbeat, BranchProductRemoval, BranchVisibility, DeletedProductSighting, DeletionRecord, InvoiceReprintRequest, MainStockBalance, ProductCatalog, ProductDeletionRequest, ProductIdCounter, ProductRename, ProductRenameBranch, RenameIgnoredBranch, SalesReportRequest, SalesReportSchedule, StockMovement, StockTransfer
 from .state_store import sync_users_to_state
 from .branch_restore import MAIN_FALLBACK_SQL, build_restore_script
 
@@ -7187,3 +7188,227 @@ def product_sales_api(request):
     ), key=lambda p: (-Decimal(p['quantity']), p['name'].casefold()))[:500]
     result['receipt_count'] = len(shown)
     return JsonResponse(result)
+
+
+# --------------------------------------------------------------------------
+# POSViewer updates: upload an installer here, then update branches one by one.
+# --------------------------------------------------------------------------
+
+POSVIEWER_UPLOAD_CHUNK = 512 * 1024  # stays under nginx's default 1 MB request limit
+POSVIEWER_MAX_INSTALLER = 300 * 1024 * 1024
+POSVIEWER_UPDATE_STATUSES = ('requested', 'downloading', 'installing', 'done', 'failed')
+
+
+def posviewer_updates_dir():
+    folder = Path(os.environ.get('LORA_POSVIEWER_UPDATES_DIR') or (Path(settings.BASE_DIR).parent / 'posviewer-updates'))
+    folder.mkdir(parents=True, exist_ok=True)
+    return folder
+
+
+def posviewer_version_key(value):
+    parts = []
+    for piece in str(value or '').strip().split('.'):
+        if not piece.isdigit():
+            return ()
+        parts.append(int(piece))
+    return tuple(parts)
+
+
+def posviewer_installer_path(release):
+    return posviewer_updates_dir() / f'LoraPOSReturns-Setup-{release.version}.exe'
+
+
+def latest_posviewer_release():
+    releases = [release for release in PosViewerRelease.objects.filter(is_complete=True) if posviewer_version_key(release.version)]
+    return max(releases, key=lambda release: posviewer_version_key(release.version), default=None)
+
+
+def posviewer_release_payload(release):
+    return None if release is None else {
+        'version': release.version, 'size': release.size, 'sha256': release.sha256,
+        'uploaded_by': release.uploaded_by, 'uploaded_at': release.uploaded_at.isoformat(),
+    }
+
+
+@login_required(login_url='/login/')
+@csrf_exempt
+def posviewer_updates_api(request):
+    """Settings page: the latest installer, each branch's version and update progress."""
+    if request.method == 'GET':
+        latest = latest_posviewer_release()
+        hidden = hidden_main_stock_branches()
+        states = {row.branch.casefold(): row for row in PosViewerBranchUpdate.objects.all()}
+        branches = []
+        for name in sorted({name for name in known_branch_names() if name.strip().lower() not in hidden}, key=str.casefold):
+            row = states.get(name.casefold())
+            branches.append({
+                'branch': name,
+                'app_version': row.app_version if row else '',
+                'checked_at': row.checked_at.isoformat() if row and row.checked_at else None,
+                'update_to': row.update_to if row else '',
+                'status': row.status if row else '',
+                'progress': row.progress if row else 0,
+                'message': row.message if row else '',
+                'status_at': row.status_at.isoformat() if row and row.status_at else None,
+                'requested_by': row.requested_by if row else '',
+                'up_to_date': bool(row and latest and posviewer_version_key(row.app_version) >= posviewer_version_key(latest.version)),
+            })
+        return JsonResponse({'status': 'ok', 'latest': posviewer_release_payload(latest), 'branches': branches,
+                             'chunk_size': POSVIEWER_UPLOAD_CHUNK})
+
+    if request.method != 'POST':
+        return JsonResponse({'status': 'error', 'message': 'Use GET or POST method'}, status=405)
+    if not request.user.is_superuser:
+        return JsonResponse({'status': 'error', 'message': 'Only an administrator can update branches.'}, status=403)
+    try:
+        payload = json.loads(request.body or '{}')
+    except json.JSONDecodeError:
+        return JsonResponse({'status': 'error', 'message': 'Invalid JSON.'}, status=400)
+    action = payload.get('action')
+    branch = str(payload.get('branch') or '').strip()
+    if action not in ('update', 'cancel') or not branch:
+        return JsonResponse({'status': 'error', 'message': 'Choose a branch and update or cancel.'}, status=400)
+    known = {name.casefold(): name for name in known_branch_names()}
+    if branch.casefold() not in known:
+        return JsonResponse({'status': 'error', 'message': 'Unknown branch.'}, status=404)
+    branch = known[branch.casefold()]
+    row = PosViewerBranchUpdate.objects.filter(branch__iexact=branch).first() or PosViewerBranchUpdate(branch=branch)
+    if action == 'cancel':
+        if row.status in ('downloading', 'installing'):
+            return JsonResponse({'status': 'error', 'message': 'The branch is already installing it.'}, status=409)
+        row.update_to, row.status, row.message, row.status_at = '', '', 'Cancelled on the website.', timezone.now()
+        row.save()
+        return JsonResponse({'status': 'ok'})
+    latest = latest_posviewer_release()
+    if latest is None:
+        return JsonResponse({'status': 'error', 'message': 'Upload an installer first.'}, status=400)
+    if row.app_version and posviewer_version_key(row.app_version) >= posviewer_version_key(latest.version):
+        return JsonResponse({'status': 'error', 'message': f'{branch} already runs {row.app_version}.'}, status=409)
+    row.update_to = latest.version
+    row.requested_by = request.user.get_username()[:150]
+    row.requested_at = row.status_at = timezone.now()
+    row.status = 'requested'
+    row.progress = 0
+    row.message = 'Waiting for the branch to collect it (within a minute while POSViewer runs).'
+    row.save()
+    return JsonResponse({'status': 'ok', 'version': latest.version})
+
+
+@login_required(login_url='/login/')
+@csrf_exempt
+def posviewer_upload_api(request):
+    """Upload an installer in pieces of at most POSVIEWER_UPLOAD_CHUNK bytes."""
+    if request.method != 'POST':
+        return JsonResponse({'status': 'error', 'message': 'Use POST method'}, status=405)
+    if not request.user.is_superuser:
+        return JsonResponse({'status': 'error', 'message': 'Only an administrator can upload an installer.'}, status=403)
+    version = str(request.GET.get('version', '')).strip()
+    if not posviewer_version_key(version) or len(version) > 30:
+        return JsonResponse({'status': 'error', 'message': 'The version must look like 1.59.'}, status=400)
+    try:
+        offset = int(request.GET.get('offset', ''))
+        size = int(request.GET.get('size', ''))
+    except ValueError:
+        return JsonResponse({'status': 'error', 'message': 'Offset and size are required.'}, status=400)
+    sha256 = str(request.GET.get('sha256', '')).strip().lower()
+    if not 0 < size <= POSVIEWER_MAX_INSTALLER or len(sha256) != 64 or any(c not in '0123456789abcdef' for c in sha256):
+        return JsonResponse({'status': 'error', 'message': 'The installer size or checksum is not valid.'}, status=400)
+    chunk = request.body
+    if len(chunk) > POSVIEWER_UPLOAD_CHUNK or offset < 0 or offset + len(chunk) > size:
+        return JsonResponse({'status': 'error', 'message': 'That piece does not fit.'}, status=400)
+
+    release, created = PosViewerRelease.objects.get_or_create(version=version, defaults={'size': size, 'sha256': sha256})
+    if offset == 0:
+        # (Re)start this version's upload.
+        release.size, release.sha256, release.received, release.is_complete = size, sha256, 0, False
+        release.uploaded_by = request.user.get_username()[:150]
+    elif release.is_complete or release.size != size or release.sha256 != sha256 or offset != release.received:
+        return JsonResponse({'status': 'error', 'message': 'Upload out of step: start again.', 'received': release.received}, status=409)
+    path = posviewer_installer_path(release)
+    partial = path.with_suffix('.part')
+    with open(partial, 'wb' if offset == 0 else 'ab') as handle:
+        handle.write(chunk)
+    release.received = offset + len(chunk)
+    if release.received == size:
+        digest = hashlib.sha256()
+        with open(partial, 'rb') as handle:
+            for block in iter(lambda: handle.read(1024 * 1024), b''):
+                digest.update(block)
+        if digest.hexdigest() != sha256:
+            partial.unlink(missing_ok=True)
+            release.delete()
+            return JsonResponse({'status': 'error', 'message': 'The uploaded file is damaged (checksum differs). Upload it again.'}, status=400)
+        os.replace(partial, path)
+        release.is_complete = True
+    release.save()
+    return JsonResponse({'status': 'ok', 'received': release.received, 'complete': release.is_complete})
+
+
+def posviewer_branch_row(request):
+    branch = str(request.GET.get('branch', '') or '').strip()
+    if not branch:
+        return None, JsonResponse({'status': 'error', 'message': 'Branch is required.'}, status=400)
+    denied = branch_key_error(request, branch)
+    if denied:
+        return None, denied
+    row = PosViewerBranchUpdate.objects.filter(branch__iexact=branch).first() or PosViewerBranchUpdate(branch=branch)
+    return row, None
+
+
+@csrf_exempt
+def branch_posviewer_update(request):
+    """POSViewer asks for updates (GET, with its own version) and reports progress (POST)."""
+    row, denied = posviewer_branch_row(request)
+    if denied:
+        return denied
+    now = timezone.now()
+    if request.method == 'GET':
+        version = str(request.GET.get('version', '')).strip()[:30]
+        row.app_version = version or row.app_version
+        row.checked_at = now
+        if row.update_to and posviewer_version_key(row.app_version) >= posviewer_version_key(row.update_to):
+            row.status, row.message, row.status_at, row.progress = 'done', f'Now running {row.app_version}.', now, 100
+            row.update_to = ''
+        row.save()
+        latest = latest_posviewer_release()
+        install = bool(row.update_to and row.status in ('requested', 'downloading', 'installing') and latest)
+        response = JsonResponse({'status': 'ok', 'latest': posviewer_release_payload(latest), 'install': install})
+        response['Cache-Control'] = 'no-store'
+        return response
+    if request.method != 'POST':
+        return JsonResponse({'status': 'error', 'message': 'Use GET or POST method'}, status=405)
+    try:
+        payload = json.loads(request.body or '{}')
+    except json.JSONDecodeError:
+        return JsonResponse({'status': 'error', 'message': 'Invalid JSON.'}, status=400)
+    status = str(payload.get('status') or '')
+    if status not in POSVIEWER_UPDATE_STATUSES[1:]:
+        return JsonResponse({'status': 'error', 'message': 'Unknown status.'}, status=400)
+    row.status = status
+    row.message = str(payload.get('message') or '')[:500]
+    try:
+        row.progress = max(0, min(100, int(payload.get('progress') or 0)))
+    except (TypeError, ValueError):
+        row.progress = 0
+    if status in ('installing', 'done'):
+        row.progress = 100
+    row.status_at = now
+    if status == 'failed':
+        row.update_to = ''
+    row.save()
+    return JsonResponse({'status': 'ok'})
+
+
+def branch_posviewer_download(request):
+    row, denied = posviewer_branch_row(request)
+    if denied:
+        return denied
+    if request.method != 'GET':
+        return JsonResponse({'status': 'error', 'message': 'Use GET method'}, status=405)
+    latest = latest_posviewer_release()
+    if latest is None or not posviewer_installer_path(latest).exists():
+        return JsonResponse({'status': 'error', 'message': 'No installer uploaded.'}, status=404)
+    response = FileResponse(open(posviewer_installer_path(latest), 'rb'), as_attachment=True, filename=posviewer_installer_path(latest).name)
+    response['X-Lora-Version'] = latest.version
+    response['X-Lora-Sha256'] = latest.sha256
+    return response

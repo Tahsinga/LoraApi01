@@ -1,3 +1,4 @@
+import os
 from decimal import Decimal
 from datetime import datetime, timedelta, timezone as datetime_timezone
 import re
@@ -4970,3 +4971,75 @@ class SnapshotHistoryBalanceTests(TestCase):
 		ProductCatalog.objects.filter(pk=self.product.pk).update(available_quantity=11)
 		call_command('repair_movement_history', apply=True, stdout=StringIO())
 		self.assertEqual(self.history()[-2:], [('maintained', 12, 12), ('sold', 1, 11)])
+
+
+class PosViewerUpdateTests(TestCase):
+	def setUp(self):
+		import tempfile
+		self.folder = tempfile.mkdtemp()
+		os.environ['LORA_POSVIEWER_UPDATES_DIR'] = self.folder
+		self.admin = get_user_model().objects.create_superuser(username='update-admin', password='UpdatePass4182!')
+		self.client.force_login(self.admin)
+		BranchHeartbeat.objects.create(branch='WEST', last_seen=timezone.now())
+		self.key = self.client.post('/api/branches/key/', data=json.dumps({'branch': 'WEST'}), content_type='application/json').json()['key']
+
+	def tearDown(self):
+		import shutil
+		os.environ.pop('LORA_POSVIEWER_UPDATES_DIR', None)
+		shutil.rmtree(self.folder, ignore_errors=True)
+
+	def upload(self, version, data, sha=None, chunk=None):
+		import hashlib
+		from loraApi.views import POSVIEWER_UPLOAD_CHUNK
+		chunk = chunk or POSVIEWER_UPLOAD_CHUNK
+		sha = sha or hashlib.sha256(data).hexdigest()
+		response = None
+		for offset in range(0, len(data), chunk):
+			response = self.client.post(f'/api/posviewer/updates/upload/?version={version}&offset={offset}&size={len(data)}&sha256={sha}', data=data[offset:offset + chunk], content_type='application/octet-stream')
+			if response.status_code != 200:
+				return response
+		return response
+
+	def branch(self, method='get', **body):
+		url = '/api/posviewer/branch/update/?branch=WEST'
+		if method == 'get':
+			return self.client.get(url + f"&version={body.get('version', '1.58')}", HTTP_X_LORA_BRANCH_KEY=self.key).json()
+		return self.client.post(url, data=json.dumps(body), content_type='application/json', HTTP_X_LORA_BRANCH_KEY=self.key)
+
+	def state(self):
+		return next(b for b in self.client.get('/api/posviewer/updates/').json()['branches'] if b['branch'] == 'WEST')
+
+	def test_upload_update_progress_and_done(self):
+		from loraApi.views import POSVIEWER_UPLOAD_CHUNK
+		installer = os.urandom(POSVIEWER_UPLOAD_CHUNK * 2 + 1000)
+		self.assertEqual(self.upload('1.59', installer, sha='0' * 64).status_code, 400)  # damaged file is refused
+		response = self.upload('1.59', installer)
+		self.assertEqual(response.json(), {'status': 'ok', 'received': len(installer), 'complete': True})
+		self.assertEqual(self.client.get('/api/posviewer/updates/').json()['latest']['version'], '1.59')
+
+		# the branch reports its version, nothing asked yet
+		self.assertFalse(self.branch(version='1.58')['install'])
+		self.assertEqual(self.state()['app_version'], '1.58')
+		# click Update
+		self.assertEqual(self.client.post('/api/posviewer/updates/', data=json.dumps({'action': 'update', 'branch': 'west'}), content_type='application/json').status_code, 200)
+		self.assertEqual(self.state()['status'], 'requested')
+		self.assertTrue(self.branch(version='1.58')['install'])
+		# progress shows on the website
+		self.branch('post', status='downloading', progress=45, message='16 of 35 MB')
+		self.assertEqual((self.state()['status'], self.state()['progress']), ('downloading', 45))
+		download = self.client.get('/api/posviewer/branch/download/?branch=WEST', HTTP_X_LORA_BRANCH_KEY=self.key)
+		self.assertEqual(b''.join(download.streaming_content), installer)
+		self.branch('post', status='installing')
+		# the new version starts and reports itself: done
+		self.assertFalse(self.branch(version='1.59')['install'])
+		self.assertEqual((self.state()['status'], self.state()['up_to_date']), ('done', True))
+		self.assertEqual(self.client.post('/api/posviewer/updates/', data=json.dumps({'action': 'update', 'branch': 'WEST'}), content_type='application/json').status_code, 409)
+
+	def test_only_admins_upload_and_branches_need_their_key(self):
+		self.assertEqual(self.client.get('/api/posviewer/branch/update/?branch=WEST&version=1.58').status_code, 403)
+		self.assertEqual(self.client.get('/api/posviewer/branch/download/?branch=WEST').status_code, 403)
+		user = get_user_model().objects.create_user(username='plain-user', password='PlainPass4182!')
+		self.client.force_login(user)
+		self.assertEqual(self.upload('1.59', b'abc').status_code, 403)
+		self.assertEqual(self.client.post('/api/posviewer/updates/', data=json.dumps({'action': 'update', 'branch': 'WEST'}), content_type='application/json').status_code, 403)
+		self.assertContains(self.client.get('/stock/settings/'), 'POSViewer updates')

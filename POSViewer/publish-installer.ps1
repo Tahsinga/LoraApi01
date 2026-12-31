@@ -18,7 +18,7 @@ if (Test-Path $publish) {
     throw "Versioned publish directory already exists: $publish"
 }
 
-dotnet publish $project --configuration Release --runtime win-x64 --self-contained true --output $publish /p:PublishSingleFile=true /p:IncludeNativeLibrariesForSelfExtract=true
+dotnet publish $project --configuration Release --runtime win-x64 --self-contained true --output $publish /p:PublishSingleFile=true /p:IncludeNativeLibrariesForSelfExtract=true /p:Version=$Version /p:AssemblyVersion=$Version /p:FileVersion=$Version
 if ($LASTEXITCODE -ne 0) {
     throw "dotnet publish failed with exit code $LASTEXITCODE."
 }

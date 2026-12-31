@@ -545,3 +545,34 @@ class SalesReportPrint(models.Model):
 
 	class Meta:
 		ordering = ['-requested_at']
+
+
+class PosViewerRelease(models.Model):
+	"""A POSViewer installer uploaded on the Settings page, for branches to update themselves."""
+	version = models.CharField(max_length=30, unique=True)
+	size = models.BigIntegerField(default=0)
+	sha256 = models.CharField(max_length=64, blank=True, default='')
+	received = models.BigIntegerField(default=0)
+	is_complete = models.BooleanField(default=False)
+	uploaded_by = models.CharField(max_length=150, blank=True, default='')
+	uploaded_at = models.DateTimeField(auto_now_add=True)
+
+	class Meta:
+		ordering = ['-uploaded_at']
+
+
+class PosViewerBranchUpdate(models.Model):
+	"""Which POSViewer version a branch runs, and an update asked for from the website."""
+	branch = models.CharField(max_length=255, unique=True)
+	app_version = models.CharField(max_length=30, blank=True, default='')
+	checked_at = models.DateTimeField(null=True, blank=True)
+	update_to = models.CharField(max_length=30, blank=True, default='')
+	requested_by = models.CharField(max_length=150, blank=True, default='')
+	requested_at = models.DateTimeField(null=True, blank=True)
+	status = models.CharField(max_length=20, blank=True, default='')
+	progress = models.PositiveSmallIntegerField(default=0)
+	message = models.CharField(max_length=500, blank=True, default='')
+	status_at = models.DateTimeField(null=True, blank=True)
+
+	class Meta:
+		ordering = ['branch']

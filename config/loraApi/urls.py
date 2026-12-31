@@ -1,6 +1,6 @@
 from django.urls import path
 from .views import (
-    product_sales_api,
+    product_sales_api, posviewer_updates_api, posviewer_upload_api, branch_posviewer_update, branch_posviewer_download,
     publish_sales_day, sales_reports_api, branch_sales_report_prints, complete_branch_sales_report_print,
     branch_settings_api, branch_shared_products_api, branch_key_api, branch_case_links, case_links_api, report_branch_case_settings,
     pos_users_api, branch_pos_user_commands, complete_branch_pos_user_command, report_branch_pos_users,
@@ -25,6 +25,10 @@ urlpatterns = [
     path('sales-report/', request_sales_report, name='request_sales_report'),
     path('sales/day/', publish_sales_day, name='publish_sales_day'),
     path('sales/products/', product_sales_api, name='product_sales_api'),
+    path('posviewer/updates/', posviewer_updates_api, name='posviewer_updates_api'),
+    path('posviewer/updates/upload/', posviewer_upload_api, name='posviewer_upload_api'),
+    path('posviewer/branch/update/', branch_posviewer_update, name='branch_posviewer_update'),
+    path('posviewer/branch/download/', branch_posviewer_download, name='branch_posviewer_download'),
     path('sales/reports/', sales_reports_api, name='sales_reports_api'),
     path('sales/reports/print/branch/', branch_sales_report_prints, name='branch_sales_report_prints'),
     path('sales/reports/print/branch/complete/', complete_branch_sales_report_print, name='complete_branch_sales_report_print'),

@@ -150,6 +150,37 @@
       td { padding:6px 0; border:0; }
       td[data-label]::before { content:attr(data-label); display:block; margin-bottom:6px; color:var(--muted); font:700 10px Poppins,Arial,sans-serif; letter-spacing:1px; text-transform:uppercase; }
     }
+    /* POSViewer updates */
+    .upd-panel { margin-top:20px; }
+    .upd-upload { display:flex; align-items:center; gap:12px; flex-wrap:wrap; padding:16px 20px; background:#f3f8f5; border-bottom:1px solid var(--line); }
+    .upd-latest { flex:1; min-width:240px; font:12px/1.5 Poppins,Arial,sans-serif; color:#435153; }
+    .upd-latest strong { display:block; color:var(--ink); font:600 18px Poppins,Arial,sans-serif; }
+    .upd-file { font:12px Poppins,Arial,sans-serif; }
+    .upd-version { width:90px; height:32px; padding:0 9px; border:1px solid #cbd7d2; border-radius:4px; font:600 13px Poppins,Arial,sans-serif; }
+    .upd-btn { height:32px; padding:0 14px; color:#fff; background:var(--teal); border:0; border-radius:4px; cursor:pointer; font:700 10px Poppins,Arial,sans-serif; letter-spacing:.6px; text-transform:uppercase; white-space:nowrap; }
+    .upd-btn:hover { background:var(--teal-dark); }
+    .upd-btn.coral { background:var(--coral); }
+    .upd-btn.coral:hover { background:#bd4e3e; }
+    .upd-btn.ghost { color:var(--teal-dark); background:#fff; border:1px solid #d6e6e0; }
+    .upd-btn:disabled { opacity:.5; cursor:not-allowed; }
+    .upd-note { width:100%; margin:0; min-height:16px; color:var(--muted); font:12px Poppins,Arial,sans-serif; }
+    .upd-note.error { color:#a33229; font-weight:700; }
+    .upd-table { width:100%; border-collapse:collapse; }
+    .upd-table th { padding:10px 14px; color:var(--muted); background:#fafbf9; border:1px solid var(--line); text-align:left; font:700 10px Poppins,Arial,sans-serif; letter-spacing:.8px; text-transform:uppercase; }
+    .upd-table td { padding:11px 14px; border:1px solid var(--line); vertical-align:middle; font:12px Poppins,Arial,sans-serif; }
+    .upd-table td.act { width:1%; white-space:nowrap; text-align:right; }
+    .ver { display:inline-block; padding:3px 9px; border-radius:999px; font:700 11px Poppins,Arial,sans-serif; background:#eef2f0; color:#435153; }
+    .ver.ok { color:#17633f; background:#dff2e7; }
+    .ver.old { color:#8a5a00; background:#fff1c7; }
+    .prog { display:grid; gap:5px; min-width:220px; }
+    .prog-track { height:8px; background:#e7eeea; border-radius:999px; overflow:hidden; }
+    .prog-fill { height:100%; background:linear-gradient(90deg, var(--teal), #18a99f); border-radius:999px; transition:width .6s ease; }
+    .prog.failed .prog-fill { background:#c4493b; }
+    .prog.done .prog-fill { background:#1f9d55; }
+    .prog.waiting .prog-fill { width:30% !important; background:repeating-linear-gradient(45deg, #b8d8d0 0 8px, #d6ebe5 8px 16px); animation:slide 1s linear infinite; background-size:22px 22px; }
+    @keyframes slide { from { background-position:0 0; } to { background-position:22px 0; } }
+    .prog-text { color:#435153; font:11px Poppins,Arial,sans-serif; }
+    .prog.failed .prog-text { color:#a33229; font-weight:700; }
   </style>
 </head>
 <body>
@@ -188,6 +219,17 @@
       <div id="key-box" class="key-box" hidden></div>
       <div id="branch-table"><p class="empty">Loading branches...</p></div>
       <p class="key-help">The <strong>POS key</strong> is the branch's password to Lora. The branch POSViewer needs it to send its sales reports, print reports sent from Lora and collect POS user changes (new users, passwords, shifts). Create one, then type it into the <strong>Branch key</strong> box on that branch's POSViewer connection screen. Lora shows a key only once; if it is lost or someone else may have it, press Replace key and enter the new one at the branch.</p>
+    </section>
+    <section class="panel upd-panel" id="updates">
+      <div class="panel-head"><h2>POSViewer updates</h2></div>
+      <div class="upd-upload">
+        <div class="upd-latest" id="upd-latest">Loading…</div>
+        {% if user.is_superuser %}<input class="upd-file" id="upd-file" type="file" accept=".exe">
+        <input class="upd-version" id="upd-version" placeholder="1.59" aria-label="Version">
+        <button class="upd-btn coral" id="upd-upload" type="button">Upload installer</button>{% endif %}
+        <p class="upd-note" id="upd-note" role="status">Upload a new LoraPOSReturns-Setup installer, then press Update on a branch. The branch downloads it to C:\Lora Update, installs it by itself and keeps its settings.</p>
+      </div>
+      <div id="upd-table"><p class="empty">Loading branches...</p></div>
     </section>
   </main>
 
@@ -451,5 +493,124 @@
   setInterval(load, 20000);
 </script>
 {% include 'loraApi/_bandwidth_meter.html' %}
+<script>
+  (() => {
+    const csrf = document.querySelector('[name=csrfmiddlewaretoken]').value;
+    const isAdmin = {{ user.is_superuser|yesno:"true,false" }};
+    const el = id => document.getElementById(id);
+    const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#039;'}[c]));
+    const ago = value => {
+      if (!value) return 'never';
+      const minutes = Math.round((Date.now() - new Date(value).getTime()) / 60000);
+      if (minutes < 1) return 'just now';
+      if (minutes < 60) return `${minutes} min ago`;
+      if (minutes < 1440) return `${Math.round(minutes / 60)} h ago`;
+      return new Date(value).toLocaleDateString(undefined, { day:'numeric', month:'short' });
+    };
+    let data = null;
+    let timer = null;
+
+    function progress(b) {
+      if (!b.status) return '<span class="prog-text">—</span>';
+      const cls = b.status === 'failed' ? 'failed' : b.status === 'done' ? 'done' : b.status === 'requested' ? 'waiting' : '';
+      const label = { requested:'Waiting for the branch', downloading:`Downloading ${b.progress}%`, installing:'Installing…', done:'Updated', failed:'Failed' }[b.status] || b.status;
+      return `<div class="prog ${cls}"><div class="prog-track"><div class="prog-fill" style="width:${b.status === 'failed' ? 100 : b.progress}%"></div></div><span class="prog-text"><strong>${esc(label)}</strong>${b.message ? ' · ' + esc(b.message) : ''} · ${esc(ago(b.status_at))}</span></div>`;
+    }
+
+    function render() {
+      const latest = data.latest;
+      el('upd-latest').innerHTML = latest
+        ? `<strong>Latest: ${esc(latest.version)}</strong>Uploaded ${esc(ago(latest.uploaded_at))} by ${esc(latest.uploaded_by || '?')} · ${(latest.size / 1048576).toFixed(1)} MB`
+        : '<strong>No installer uploaded yet</strong>Upload one to start updating branches.';
+      if (!data.branches.length) { el('upd-table').innerHTML = '<p class="empty">No branches yet.</p>'; return; }
+      el('upd-table').innerHTML = `<table class="upd-table"><thead><tr><th>Branch</th><th>Running</th><th>Last seen</th><th>Update progress</th><th></th></tr></thead><tbody>${data.branches.map(b => {
+        const busy = ['requested', 'downloading', 'installing'].includes(b.status);
+        const version = b.app_version ? `<span class="ver ${b.up_to_date ? 'ok' : latest ? 'old' : ''}">${esc(b.app_version)}</span>` : '<span class="ver" title="Versions older than 1.58 do not report it">older / unknown</span>';
+        let action = '';
+        if (isAdmin && latest) {
+          if (b.status === 'requested') action = `<button class="upd-btn ghost" type="button" data-cancel="${esc(b.branch)}">Cancel</button>`;
+          else if (!busy && !b.up_to_date) action = `<button class="upd-btn" type="button" data-update="${esc(b.branch)}">Update to ${esc(latest.version)}</button>`;
+          else if (b.up_to_date) action = '<span class="ver ok">Up to date</span>';
+        }
+        return `<tr><td><strong>${esc(b.branch)}</strong></td><td>${version}</td><td>${esc(ago(b.checked_at))}</td><td>${progress(b)}</td><td class="act">${action}</td></tr>`;
+      }).join('')}</tbody></table>`;
+    }
+
+    async function load() {
+      clearTimeout(timer);
+      try {
+        const response = await fetch(`/api/posviewer/updates/?_=${Date.now()}`, { cache:'no-store' });
+        data = await response.json();
+        if (!response.ok) throw new Error(data.message || 'Updates could not be loaded.');
+        render();
+      } catch (error) {
+        el('upd-latest').textContent = error.message;
+      }
+      const busy = data && data.branches.some(b => ['requested', 'downloading', 'installing'].includes(b.status));
+      timer = setTimeout(load, busy ? 3000 : 20000);
+    }
+
+    async function post(body) {
+      const response = await fetch('/api/posviewer/updates/', { method:'POST', headers:{ 'Content-Type':'application/json', 'X-CSRFToken':csrf }, body:JSON.stringify(body) });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(result.message || 'That did not work.');
+      return result;
+    }
+
+    el('upd-table').addEventListener('click', async event => {
+      const update = event.target.closest('[data-update]');
+      const cancel = event.target.closest('[data-cancel]');
+      const button = update || cancel;
+      if (!button) return;
+      if (update && !confirm(`Update POSViewer at ${update.dataset.update} to ${data.latest.version}?\n\nThe branch closes POSViewer for about a minute while it installs. Sales in Quantum are not affected.`)) return;
+      button.disabled = true;
+      try {
+        await post({ action: update ? 'update' : 'cancel', branch: button.dataset.update || button.dataset.cancel });
+        el('upd-note').className = 'upd-note';
+      } catch (error) {
+        el('upd-note').className = 'upd-note error';
+        el('upd-note').textContent = error.message;
+      }
+      load();
+    });
+
+    if (isAdmin) {
+      el('upd-file').addEventListener('change', () => {
+        const match = /(\d+(?:\.\d+)+)/.exec(el('upd-file').files[0]?.name || '');
+        if (match) el('upd-version').value = match[1];
+      });
+      el('upd-upload').addEventListener('click', async () => {
+        const file = el('upd-file').files[0];
+        const version = el('upd-version').value.trim();
+        const note = el('upd-note');
+        note.className = 'upd-note';
+        if (!file) { note.className = 'upd-note error'; note.textContent = 'Choose the installer file first.'; return; }
+        if (!/^\d+(\.\d+)+$/.test(version)) { note.className = 'upd-note error'; note.textContent = 'Enter the version, for example 1.59.'; return; }
+        el('upd-upload').disabled = true;
+        try {
+          note.textContent = 'Checking the file…';
+          const digest = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', await file.arrayBuffer()))).map(b => b.toString(16).padStart(2, '0')).join('');
+          const size = data.chunk_size;
+          for (let offset = 0; offset < file.size; offset += size) {
+            const params = new URLSearchParams({ version, offset, size: file.size, sha256: digest });
+            const response = await fetch(`/api/posviewer/updates/upload/?${params}`, { method:'POST', headers:{ 'X-CSRFToken':csrf, 'Content-Type':'application/octet-stream' }, body:file.slice(offset, offset + size) });
+            const result = await response.json().catch(() => ({}));
+            if (!response.ok) throw new Error(result.message || 'Upload failed.');
+            note.textContent = `Uploading ${version}: ${Math.round(Math.min(offset + size, file.size) / file.size * 100)}%`;
+          }
+          note.textContent = `${version} uploaded. Press Update on a branch to install it there.`;
+          el('upd-file').value = '';
+          load();
+        } catch (error) {
+          note.className = 'upd-note error';
+          note.textContent = error.message;
+        } finally {
+          el('upd-upload').disabled = false;
+        }
+      });
+    }
+    load();
+  })();
+</script>
 </body>
 </html>
