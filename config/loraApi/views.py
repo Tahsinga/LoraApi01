@@ -1427,6 +1427,16 @@ def user_management(request):
                     message = f'User {username} was deleted.'
 
     users = User.objects.order_by('username')
+    if request.method == 'POST' and request.headers.get('X-Requested-With') == 'fetch':
+        # The page saves without reloading: send the result and the new list.
+        return JsonResponse({
+            'status': 'error' if error else 'ok',
+            'message': error or message,
+            'users': [
+                {'id': user.pk, 'username': user.username, 'is_superuser': user.is_superuser, 'is_me': user == request.user}
+                for user in users
+            ],
+        }, status=400 if error else 200)
     return render(request, 'loraApi/users.html', {
         'users': users,
         'message': message,

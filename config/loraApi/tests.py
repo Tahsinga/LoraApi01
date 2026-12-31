@@ -3818,6 +3818,32 @@ class AuthenticationTests(TestCase):
 		self.assertEqual(response.status_code, 200)
 		self.assertFalse(get_user_model().objects.filter(username='operator').exists())
 
+	def test_user_accounts_save_without_reloading(self):
+		self.client.force_login(self.admin)
+		ajax = {'HTTP_X_REQUESTED_WITH': 'fetch'}
+		response = self.client.post('/users/', {
+			'action': 'create', 'username': 'cashup',
+			'password1': 'OperatorPass4182!', 'password2': 'OperatorPass4182!',
+		}, **ajax)
+		self.assertEqual(response.status_code, 200)
+		data = response.json()
+		self.assertEqual(data['status'], 'ok')
+		self.assertIn('cashup', [user['username'] for user in data['users']])
+		self.assertTrue([user for user in data['users'] if user['username'] == 'Admin'][0]['is_me'])
+
+		response = self.client.post('/users/', {
+			'action': 'create', 'username': 'cashup2',
+			'password1': 'OperatorPass4182!', 'password2': 'Different4182!',
+		}, **ajax)
+		self.assertEqual(response.status_code, 400)
+		self.assertEqual(response.json()['status'], 'error')
+		self.assertFalse(get_user_model().objects.filter(username='cashup2').exists())
+
+		cashup = get_user_model().objects.get(username='cashup')
+		response = self.client.post('/users/', {'action': 'delete', 'user_id': cashup.pk}, **ajax)
+		self.assertEqual(response.json()['status'], 'ok')
+		self.assertNotIn('cashup', [user['username'] for user in response.json()['users']])
+
 	def test_web_cancellation_records_logged_in_username(self):
 		self.client.force_login(self.admin)
 		response = self.client.post(

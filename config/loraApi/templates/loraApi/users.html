@@ -48,13 +48,12 @@
 <div class="shell">
   {% include 'loraApi/_topbar.html' with title='User accounts' %}
   <main>
-    {% if message %}<p class="notice">{{ message }}</p>{% endif %}
-    {% if error %}<p class="error">{{ error }}</p>{% endif %}
+    <p id="users-note" class="{% if error %}error{% else %}notice{% endif %}" role="status"{% if not message and not error %} hidden{% endif %}>{{ error|default:message }}</p>
     <section class="grid">
       <div class="panel">
         <h2>Create user</h2>
         <p class="form-help">Use a unique username and a password of at least 8 characters that is not too common.</p>
-        <form method="post">
+        <form method="post" id="create-user-form">
           {% csrf_token %}
           <input type="hidden" name="action" value="create">
           <label for="username">Username</label><input id="username" name="username" required autocomplete="off">
@@ -66,6 +65,7 @@
       <div class="panel">
         <h2>Manage users</h2>
         <input class="search" id="user-search" placeholder="Search username" autocomplete="off">
+        <div id="user-list">
         {% for user in users %}
           <div class="user" data-username="{{ user.username|lower }}">
             <div><strong>{{ user.username }}</strong>
@@ -84,15 +84,70 @@
             </form>
           </div>
         {% empty %}<p>No users found.</p>{% endfor %}
+        </div>
       </div>
     </section>
   </main>
 </div>
 <script>
   const search = document.querySelector('#user-search');
-  const users = [...document.querySelectorAll('.user')];
-  search.addEventListener('input', () => { const query = search.value.trim().toLowerCase(); users.forEach(user => { user.hidden = !user.dataset.username.includes(query); }); });
-  document.querySelectorAll('.password-toggle').forEach(button => button.addEventListener('click', () => { const form = button.closest('.user').querySelector('.password-form'); form.classList.toggle('open'); button.textContent = form.classList.contains('open') ? 'Close password form' : 'Change password'; }));
+  const list = document.querySelector('#user-list');
+  const note = document.querySelector('#users-note');
+  const csrf = document.querySelector('[name=csrfmiddlewaretoken]').value;
+  const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#039;' }[c]));
+  function filterUsers() {
+    const query = search.value.trim().toLowerCase();
+    list.querySelectorAll('.user').forEach(user => { user.hidden = !user.dataset.username.includes(query); });
+  }
+  search.addEventListener('input', filterUsers);
+  list.addEventListener('click', event => {
+    const button = event.target.closest('.password-toggle');
+    if (!button) return;
+    const form = button.closest('.user').querySelector('.password-form');
+    form.classList.toggle('open');
+    button.textContent = form.classList.contains('open') ? 'Close password form' : 'Change password';
+  });
+  function showNote(text, isError) {
+    note.hidden = !text;
+    note.className = isError ? 'error' : 'notice';
+    note.textContent = text || '';
+  }
+  function renderUsers(users) {
+    const token = `<input type="hidden" name="csrfmiddlewaretoken" value="${esc(csrf)}">`;
+    list.innerHTML = users.length ? users.map(user => `<div class="user" data-username="${esc(user.username.toLowerCase())}">
+      <div><strong>${esc(user.username)}</strong><small>${user.is_superuser ? 'Administrator' : 'Standard user'}</small></div>
+      <div class="user-actions"><button type="button" class="action-button password-toggle">Change password</button>${user.is_me ? '' : `<form method="post" data-confirm="Delete the Lora account ${esc(user.username)}? They will no longer be able to sign in." data-confirm-title="Delete user" data-confirm-ok="Delete user" data-confirm-danger>${token}<input type="hidden" name="action" value="delete"><input type="hidden" name="user_id" value="${user.id}"><button type="submit" class="delete-button">Delete user</button></form>`}</div>
+      <form class="password-form" method="post">${token}<input type="hidden" name="action" value="change_password"><input type="hidden" name="user_id" value="${user.id}">
+        <label for="new-password-${user.id}">New password</label><input id="new-password-${user.id}" name="new_password1" type="password" required autocomplete="new-password">
+        <label for="confirm-password-${user.id}">Confirm new password</label><input id="confirm-password-${user.id}" name="new_password2" type="password" required autocomplete="new-password">
+        <button type="submit">Save password</button></form>
+    </div>`).join('') : '<p>No users found.</p>';
+    filterUsers();
+  }
+  // Save every form here without reloading the page. (Delete asks first: popup.js
+  // stops the first submit and sends it again once you confirm.)
+  document.querySelector('main').addEventListener('submit', async event => {
+    const form = event.target;
+    if (form.method.toLowerCase() !== 'post') return;
+    event.preventDefault();
+    const button = form.querySelector('button[type=submit]');
+    const label = button ? button.textContent : '';
+    if (button) { button.disabled = true; button.textContent = 'Saving…'; }
+    try {
+      const response = await fetch(window.location.pathname, { method: 'POST', headers: { 'X-Requested-With': 'fetch', 'X-CSRFToken': csrf }, body: new FormData(form) });
+      const data = await response.json().catch(() => ({ status: 'error', message: 'Lora did not answer. Try again.' }));
+      showNote(data.message, data.status !== 'ok');
+      if (data.status === 'ok') {
+        if (form.id === 'create-user-form') form.reset();
+        if (data.users) renderUsers(data.users);
+      }
+    } catch (error) {
+      showNote('Could not reach Lora. Check the connection and try again.', true);
+    } finally {
+      if (button && button.isConnected) { button.disabled = false; button.textContent = label; }
+      delete form.dataset.confirmed;
+    }
+  });
 </script>
 {% include 'loraApi/_bandwidth_meter.html' %}
 </body>
