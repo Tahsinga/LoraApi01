@@ -202,6 +202,9 @@
     .ver.ok { color:#17633f; background:#dff2e7; }
     .ver.old { color:#8a5a00; background:#fff1c7; }
     .prog { display:grid; gap:5px; min-width:220px; }
+    .upd-upload-bar { width:100%; padding:10px 12px; background:#fff; border:1px solid #d6e6e0; border-radius:6px; }
+    .upd-upload-bar .prog-track { height:10px; }
+    .upd-wait { display:inline-block; padding:6px 10px; color:var(--teal-dark); background:var(--teal-soft); border-radius:4px; font:700 10px Poppins,Arial,sans-serif; letter-spacing:.4px; text-transform:uppercase; white-space:nowrap; }
     .prog-track { height:8px; background:#e7eeea; border-radius:999px; overflow:hidden; }
     .prog-fill { height:100%; background:linear-gradient(90deg, var(--teal), #18a99f); border-radius:999px; transition:width .6s ease; }
     .prog.failed .prog-fill { background:#c4493b; }
@@ -256,6 +259,7 @@
         {% if user.is_superuser %}<input class="upd-file" id="upd-file" type="file" accept=".exe">
         <input class="upd-version" id="upd-version" placeholder="1.59" aria-label="Version">
         <button class="upd-btn coral" id="upd-upload" type="button">Upload installer</button>{% endif %}
+        <div class="upd-upload-bar prog" id="upd-upload-bar" hidden><div class="prog-track"><div class="prog-fill" id="upd-upload-fill" style="width:0%"></div></div><span class="prog-text" id="upd-upload-text"></span></div>
         <p class="upd-note" id="upd-note" role="status">Upload a new LoraPOSReturns-Setup installer, then press Update on a branch. The branch downloads it to C:\Lora Update, installs it by itself and keeps its settings.</p>
       </div>
       <div id="upd-table"><p class="empty">Loading branches...</p></div>
@@ -561,6 +565,9 @@
     };
     let data = null;
     let timer = null;
+    let uploading = null; // { version, percent } while an installer is being uploaded
+    const versionKey = v => String(v || '').split('.').map(n => parseInt(n, 10) || 0);
+    const newer = (a, b) => { const x = versionKey(a), y = versionKey(b); for (let i = 0; i < Math.max(x.length, y.length); i++) { if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0); } return false; };
 
     function progress(b) {
       if (!b.status) return '<span class="prog-text">—</span>';
@@ -579,7 +586,9 @@
         const busy = ['requested', 'downloading', 'installing'].includes(b.status);
         const version = b.app_version ? `<span class="ver ${b.up_to_date ? 'ok' : latest ? 'old' : ''}">${esc(b.app_version)}</span>` : '<span class="ver" title="Versions older than 1.58 do not report it">older / unknown</span>';
         let action = '';
-        if (isAdmin && latest) {
+        if (isAdmin && uploading && !busy && newer(uploading.version, b.app_version)) {
+          action = `<span class="upd-wait">${esc(uploading.version)} uploading · ${uploading.percent}%</span>`;
+        } else if (isAdmin && latest) {
           if (b.status === 'requested') action = `<button class="upd-btn ghost" type="button" data-cancel="${esc(b.branch)}">Cancel</button>`;
           else if (!busy && !b.up_to_date) action = `<button class="upd-btn" type="button" data-update="${esc(b.branch)}">Update to ${esc(latest.version)}</button>`;
           else if (b.up_to_date) action = '<span class="ver ok">Up to date</span>';
@@ -677,19 +686,32 @@
           note.textContent = 'Checking the file…';
           const digest = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', await file.arrayBuffer()))).map(b => b.toString(16).padStart(2, '0')).join('');
           const size = data.chunk_size;
+          const showUpload = percent => {
+            uploading = { version, percent };
+            el('upd-upload-bar').hidden = false;
+            el('upd-upload-fill').style.width = `${percent}%`;
+            el('upd-upload-text').innerHTML = `<strong>Uploading ${esc(version)} · ${percent}%</strong> · when it reaches 100% each branch gets its own Update button and progress bar`;
+            render();
+          };
+          showUpload(0);
           for (let offset = 0; offset < file.size; offset += size) {
             const params = new URLSearchParams({ version, offset, size: file.size, sha256: digest });
             const response = await fetch(`/api/posviewer/updates/upload/?${params}`, { method:'POST', headers:{ 'X-CSRFToken':csrf, 'Content-Type':'application/octet-stream' }, body:file.slice(offset, offset + size) });
             const result = await response.json().catch(() => ({}));
             if (!response.ok) throw new Error(result.message || 'Upload failed.');
-            note.textContent = `Uploading ${version}: ${Math.round(Math.min(offset + size, file.size) / file.size * 100)}%`;
+            showUpload(Math.round(Math.min(offset + size, file.size) / file.size * 100));
           }
           note.textContent = `${version} uploaded. Press Update on a branch to install it there.`;
+          uploading = null;
+          el('upd-upload-bar').hidden = true;
           el('upd-file').value = '';
           load();
         } catch (error) {
           note.className = 'upd-note error';
           note.textContent = error.message;
+          uploading = null;
+          el('upd-upload-bar').hidden = true;
+          render();
         } finally {
           el('upd-upload').disabled = false;
         }
