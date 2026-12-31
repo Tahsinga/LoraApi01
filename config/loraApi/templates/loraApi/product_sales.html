@@ -118,6 +118,17 @@
     .sold.ret .x { background:#a33229; }
     mark { padding:0 2px; background:#ffe58a; border-radius:2px; }
 
+    /* Loading: blur what is there and show a spinner on top */
+    .loading-wrap { position:relative; }
+    .loading-wrap > .blurrable { transition:filter .2s ease, opacity .2s ease; }
+    .loading-wrap.is-loading > .blurrable { filter:blur(3px); opacity:.55; pointer-events:none; user-select:none; }
+    .spinner-layer { position:absolute; inset:0; z-index:5; display:none; align-items:flex-start; justify-content:center; padding-top:min(18vh, 140px); }
+    .loading-wrap.is-loading > .spinner-layer { display:flex; }
+    .spinner-box { position:sticky; top:40vh; display:flex; flex-direction:column; align-items:center; gap:12px; padding:20px 26px; background:rgba(255,255,255,.92); border:1px solid var(--line); border-radius:12px; box-shadow:0 14px 40px rgba(28,62,54,.14); }
+    .spinner { width:42px; height:42px; border:4px solid #d7ebe5; border-top-color:var(--teal); border-radius:50%; animation:spin .8s linear infinite; }
+    .spinner-text { color:var(--teal-dark); font:700 10px Poppins,Arial,sans-serif; letter-spacing:1.2px; text-transform:uppercase; }
+    @keyframes spin { to { transform:rotate(360deg); } }
+    @media (prefers-reduced-motion: reduce) { .spinner { animation-duration:2.4s; } }
     .empty { padding:46px 20px; color:var(--muted); text-align:center; font:13px/1.6 Poppins,Arial,sans-serif; }
     .empty strong { display:block; margin-bottom:4px; color:var(--ink); font:18px Poppins,Arial,sans-serif; font-weight:500; }
     .more { margin:16px 0 0; color:var(--amber); font:12px Poppins,Arial,sans-serif; text-align:center; }
@@ -151,16 +162,19 @@
           <div class="search"><svg viewBox="0 0 24 24" fill="none" stroke-width="2.4" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg><input id="q" type="search" placeholder="Search a product name or ID to see which receipts sold it" autocomplete="off"><button type="button" id="clear-q" title="Clear" hidden>&times;</button></div>
         </div></div>
       </div>
-      <div class="totals" id="totals" hidden></div>
+      <div class="loading-wrap" id="totals-wrap"><div class="blurrable"><div class="totals" id="totals" hidden></div></div></div>
       <p class="note" id="note" role="status"></p>
     </section>
 
-    <section class="panel" id="results" hidden>
+    <section class="panel loading-wrap" id="results" hidden>
+      <div class="spinner-layer" aria-hidden="true"><div class="spinner-box"><div class="spinner"></div><span class="spinner-text">Loading sales…</span></div></div>
+      <div class="blurrable">
       <div class="tabs" role="tablist">
         <button class="tab" role="tab" type="button" data-view="people" aria-selected="true">By person</button>
         <button class="tab" role="tab" type="button" data-view="products" aria-selected="false">By product</button>
       </div>
       <div id="view"></div>
+      </div>
     </section>
   </main>
 </div>
@@ -270,11 +284,22 @@
     }
   }
 
+  function setLoading(on) {
+    document.querySelectorAll('.loading-wrap').forEach(el => el.classList.toggle('is-loading', on));
+    $('#results').setAttribute('aria-busy', String(on));
+  }
+
   async function load() {
     const number = ++requestNo;
+    if (state.branch) {
+      // Show the results box straight away so the spinner has somewhere to be.
+      $('#results').hidden = false;
+      if (!state.data || !$('#view').innerHTML) $('#view').innerHTML = '<div class="empty" style="min-height:260px"></div>';
+    }
+    setLoading(Boolean(state.branch));
     const params = new URLSearchParams({ branch: state.branch, from: $('#from').value, to: $('#to').value, cashier: state.cashier, q: $('#q').value.trim() });
     $('#note').className = 'note';
-    $('#note').textContent = state.branch ? 'Loading…' : 'Choose a branch to see what was sold.';
+    $('#note').textContent = state.branch ? '' : 'Choose a branch to see what was sold.';
     try {
       const response = await fetch(`/api/sales/products/?${params}`, { cache:'no-store' });
       const data = await response.json().catch(() => ({}));
@@ -287,6 +312,8 @@
       if (number !== requestNo) return;
       $('#note').className = 'note error';
       $('#note').textContent = error.message;
+    } finally {
+      if (number === requestNo) setLoading(false);
     }
   }
 
