@@ -3919,6 +3919,35 @@ class BranchRestoreTests(TestCase):
 		# rows older POSViewer versions saved under company 412 are moved to the right company
 		self.assertIn('IF @CompanyId <> @OldPosCompanyId', script)
 
+	def test_restore_script_puts_back_the_pos_users(self):
+		from loraApi.models import BranchPosUser
+		from loraApi.quantum_password import encrypt_quantum_password
+		BranchPosUser.objects.create(branch='WEST', username='mary', real_name="Mary O'Neil", is_active=True, is_supervisor=True)
+		BranchPosUser.objects.create(branch='WEST', username='boss', is_active=True, is_admin=True, is_all_branches=True)
+		BranchPosUser.objects.create(branch='VEES', username='other', is_active=True)
+		self.assertEqual({b['branch']: b['users'] for b in self.client.get('/api/stock/restore/').json()['branches']}, {'VEES': 1, 'WEST': 2})
+
+		self.assertEqual(self.client.post('/api/stock/restore/script/', {'branch': 'WEST', 'user_password': ''}).status_code, 400)
+		response = self.client.post('/api/stock/restore/script/', {'branch': 'WEST', 'user_password': 'Pass1234'})
+		self.assertEqual(response.status_code, 200)
+		script = response.content.decode()
+		self.assertIn("('mary', 'Mary O''Neil', 0, 1, 1, '', 0)", script)
+		self.assertIn("('boss', '', 1, 0, 1, '', 1)", script)
+		self.assertNotIn("'other'", script)
+		self.assertIn(f"(412, '{encrypt_quantum_password('Pass1234', 412)}')", script)
+		self.assertNotIn('Pass1234', script)
+		self.assertIn('POS users:    2', script)
+		self.assertIn('INSERT INTO dbo.AC_AllowedPages', script)
+		# a plain GET still gives the stock-only script
+		self.assertNotIn('CREATE TABLE #RestoreUsers', self.client.get('/api/stock/restore/script/?branch=WEST').content.decode())
+
+	def test_quantum_password_matches_dotnet(self):
+		from loraApi.quantum_password import encrypt_quantum_password
+		# values made with .NET Rfc2898DeriveBytes + Aes, as Quantum and POSViewer do
+		self.assertEqual(encrypt_quantum_password('1234', 412), 'G1r2jq0S4e/K+6OTYb2pQQ==')
+		self.assertEqual(encrypt_quantum_password('Tops12@34', 412), '/QGn5y1Fmt/hIdTXDsPDnicpSInAKwJ1BgAWqOavNhs=')
+		self.assertEqual(encrypt_quantum_password('a', 7), '8OhQb9JNJuRT2cMpqYT8eA==')
+
 	def test_large_branch_is_split_into_batches(self):
 		ProductCatalog.objects.bulk_create([
 			ProductCatalog(branch='BIG', product_id=20000 + index, product_name=f'Item {index}', available_quantity=1)
@@ -4708,6 +4737,43 @@ class SalesReportTests(TestCase):
 	def publish(self, body, key=None):
 		extra = {'HTTP_X_LORA_BRANCH_KEY': key} if key else {}
 		return self.client.post('/api/sales/day/', data=json.dumps(body), content_type='application/json', **extra)
+
+	def test_receipt_lines_are_kept_and_shown_by_person_and_product(self):
+		from loraApi.models import BranchSaleLine
+		key = self.keys['Mini Market']
+		lines = [
+			{'invoice': '1001', 'cashier': 'Anesu', 'time': '0915', 'product_id': 11, 'product_name': 'Coke 500ml', 'quantity': '2', 'total_usd': '2.00', 'returned': False},
+			{'invoice': '1001', 'cashier': 'Anesu', 'time': '0915', 'product_id': 12, 'product_name': 'Bread', 'quantity': '1', 'total_usd': '1.20', 'returned': False},
+			{'invoice': '1002', 'cashier': 'Tendai', 'time': '1030', 'product_id': 11, 'product_name': 'Coke 500ml', 'quantity': '1', 'total_usd': '1.00', 'returned': True},
+			{'invoice': '1003', 'cashier': 'Tendai', 'time': '1100', 'product_id': 13, 'product_name': 'Sugar 2kg', 'quantity': '1', 'total_usd': '3.50', 'returned': False},
+		]
+		self.assertEqual(self.publish({**self.day, 'lines': lines}, key).status_code, 200)
+		self.assertEqual(BranchSaleLine.objects.count(), 4)
+		# an older POSViewer sends no lines: what is there is kept; a resend replaces the day
+		self.assertEqual(self.publish(self.day, key).status_code, 200)
+		self.assertEqual(BranchSaleLine.objects.count(), 4)
+		self.assertEqual(self.publish({**self.day, 'lines': lines}, key).status_code, 200)
+		self.assertEqual(BranchSaleLine.objects.count(), 4)
+
+		self.assertContains(self.client.get('/sales/products/'), 'Products sold')
+		data = self.client.get('/api/sales/products/?branch=mini market&from=2026-12-23&to=2026-12-23').json()
+		self.assertEqual({b['branch']: b['has_lines'] for b in data['branches']}, {'Mini Market': True})
+		self.assertEqual(data['cashiers'], ['Anesu', 'Tendai'])
+		people = {p['cashier']: p for p in data['people']}
+		self.assertEqual((people['Anesu']['receipts'], people['Anesu']['total_usd']), (1, '3.20'))
+		self.assertEqual((people['Tendai']['total_usd'], people['Tendai']['returns_usd']), ('2.50', '1.00'))
+		self.assertEqual([r['invoice'] for r in data['receipts']], ['1003', '1002', '1001'])
+
+		only = self.client.get('/api/sales/products/?branch=Mini Market&from=2026-12-23&cashier=anesu').json()
+		self.assertEqual([r['invoice'] for r in only['receipts']], ['1001'])
+
+		found = self.client.get('/api/sales/products/?branch=Mini Market&from=2026-12-23&q=coke').json()
+		self.assertEqual([r['invoice'] for r in found['receipts']], ['1002', '1001'])
+		self.assertEqual([p['name'] for p in found['products']], ['Coke 500ml'])
+		self.assertEqual(found['products'][0]['quantity'], '1')  # 2 sold, 1 returned
+		self.assertEqual(sorted(r['invoice'] for r in found['products'][0]['receipts']), ['1001', '1002'])
+		self.assertEqual([l['match'] for l in found['receipts'][1]['lines']], [True, False])
+		self.assertEqual(self.client.get('/api/sales/products/?branch=Mini Market&from=2026-01-01&to=2026-12-23').status_code, 400)
 
 	def test_branch_needs_its_key_to_send_sales(self):
 		self.assertEqual(self.publish(self.day).status_code, 403)

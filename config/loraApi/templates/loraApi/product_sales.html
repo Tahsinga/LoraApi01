@@ -1,0 +1,333 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Lora | Products sold</title>
+  {% load static %}<link rel="stylesheet" href="{% static 'loraApi/fonts.css' %}">
+  <style>
+    :root { --ink:#182326; --muted:#6d7b7d; --line:#dbe3df; --paper:#f5f7f4; --white:#fff; --teal:#087f78; --teal-dark:#075d5a; --coral:#d95f4d; --amber:#9a6412; --soft:#eef6f2; }
+    * { box-sizing:border-box; }
+    body { margin:0; color:var(--ink); background:var(--paper); font-family:Poppins,Arial,sans-serif; }
+    .shell { min-height:100vh; background:radial-gradient(circle at 90% 0, #dceee7 0, transparent 34%), linear-gradient(135deg, #f8faf7 0, #edf3ef 100%); }
+    header { display:flex; justify-content:space-between; align-items:center; gap:24px; max-width:1416px; margin:42px auto 0; padding:26px 28px 20px; border-bottom:1px solid rgba(201,221,213,.8); }
+    .page-title { flex-shrink:0; }
+    .eyebrow { margin:0 0 7px; color:var(--teal); font:700 10px/1.2 Poppins,Arial,sans-serif; letter-spacing:1.5px; text-transform:uppercase; }
+    h1 { margin:0; font-size:28px; line-height:1; font-weight:500; white-space:nowrap; }
+    .nav { display:flex; align-items:center; gap:3px; flex-wrap:wrap; justify-content:flex-end; padding:5px; background:rgba(231,242,238,.86); border:1px solid #d6e6e0; border-radius:7px; }
+    .nav-link { padding:9px 10px; color:var(--teal-dark); border-radius:4px; font:700 10px Poppins,Arial,sans-serif; text-decoration:none; text-transform:uppercase; white-space:nowrap; }
+    .nav-link[aria-current="page"] { color:#fff; background:var(--teal); }
+    .nav-link:not([aria-current="page"]):hover { color:var(--coral); background:#fff; }
+    .logout-form { display:inline; margin:0; }
+    .logout-button { padding:9px 10px; color:#9c352b; background:transparent; border:0; border-left:1px solid #c9ddd5; cursor:pointer; font:700 10px Poppins,Arial,sans-serif; text-transform:uppercase; white-space:nowrap; }
+    .logout-button:hover { color:#76271f; background:#fbe9e6; }
+    main { max-width:1416px; margin:auto; padding:22px 28px 54px; }
+    .panel { margin-bottom:20px; padding:22px 24px; background:var(--white); border:1px solid var(--line); box-shadow:0 12px 35px rgba(28,62,54,.06); }
+    h2 { margin:0 0 4px; font-size:20px; font-weight:500; }
+    .sub { margin:0 0 14px; color:var(--muted); font:12px/1.5 Poppins,Arial,sans-serif; }
+
+    /* Controls, in the menu-bar style */
+    .bar { display:grid; padding:5px; background:rgba(231,242,238,.86); border:1px solid #d6e6e0; border-radius:7px; }
+    .bar-row { display:grid; grid-template-columns:100px minmax(0,1fr); align-items:center; gap:10px; padding:5px 6px 5px 10px; }
+    .bar-row + .bar-row { border-top:1px solid #d6e6e0; }
+    .bar-label { color:var(--teal-dark); opacity:.7; font:700 10px Poppins,Arial,sans-serif; letter-spacing:1.3px; text-transform:uppercase; }
+    .bar-items { display:flex; align-items:center; gap:3px; flex-wrap:wrap; }
+    .chip { display:inline-flex; align-items:center; gap:6px; height:32px; padding:0 10px; color:var(--teal-dark); background:transparent; border:0; border-radius:4px; cursor:pointer; font:700 10px Poppins,Arial,sans-serif; text-transform:uppercase; white-space:nowrap; }
+    .chip:hover { color:var(--coral); background:#fff; }
+    .chip[aria-pressed="true"] { color:#fff; background:var(--teal); }
+    .chip .count { padding:2px 7px; color:var(--teal-dark); background:#fff; border-radius:999px; font:700 9px Poppins,Arial,sans-serif; }
+    .chip.waiting { opacity:.55; }
+    .chip.small { height:26px; padding:0 8px; font-size:9px; }
+    .bar input[type=date] { height:30px; padding:0 8px; color:var(--teal-dark); background:#fff; border:1px solid #d6e6e0; border-radius:4px; outline:none; font:700 12px Poppins,Arial,sans-serif; }
+    .search { position:relative; flex:1; max-width:520px; }
+    .search input { width:100%; height:38px; padding:0 36px 0 38px; color:var(--ink); background:#fff; border:1px solid #cbd7d2; border-radius:6px; outline:none; font:14px Poppins,Arial,sans-serif; }
+    .search input:focus { border-color:var(--teal); box-shadow:0 0 0 3px #d9efeb; }
+    .search svg { position:absolute; left:12px; top:11px; width:16px; height:16px; stroke:var(--teal); }
+    .search button { position:absolute; right:6px; top:6px; width:26px; height:26px; color:var(--muted); background:none; border:0; border-radius:4px; cursor:pointer; font-size:16px; }
+    .search button:hover { color:var(--coral); background:var(--soft); }
+    .dash { color:var(--muted); font:12px Poppins,Arial,sans-serif; }
+
+    /* Summary */
+    .totals { display:flex; align-items:center; gap:3px; flex-wrap:wrap; margin:16px 0 0; padding:5px; background:rgba(231,242,238,.86); border:1px solid #d6e6e0; border-radius:7px; font:700 10px Poppins,Arial,sans-serif; text-transform:uppercase; }
+    .totals .t { display:inline-flex; gap:6px; padding:9px 12px; background:#fff; border-radius:4px; color:var(--muted); }
+    .totals .t strong { color:var(--teal-dark); font:inherit; }
+    .totals .t.main { color:#fff; background:var(--teal); }
+    .totals .t.main strong { color:#fff; }
+    .totals .t.bad strong { color:#a33229; }
+    .totals .when { margin-left:auto; padding:0 8px; color:var(--muted); }
+    .note { min-height:16px; margin:10px 2px 0; color:var(--muted); font:12px Poppins,Arial,sans-serif; }
+    .note.error { color:#a33229; font-weight:700; }
+
+    /* View switch */
+    .tabs { display:inline-flex; gap:3px; margin:0 0 16px; padding:4px; background:rgba(231,242,238,.86); border:1px solid #d6e6e0; border-radius:7px; }
+    .tab { height:34px; padding:0 16px; color:var(--teal-dark); background:none; border:0; border-radius:4px; cursor:pointer; font:700 10px Poppins,Arial,sans-serif; letter-spacing:.8px; text-transform:uppercase; }
+    .tab:hover { color:var(--coral); background:#fff; }
+    .tab[aria-selected="true"] { color:#fff; background:var(--teal); }
+
+    /* People */
+    .people { display:grid; grid-template-columns:repeat(auto-fill, minmax(210px, 1fr)); gap:12px; margin-bottom:22px; }
+    .person { position:relative; padding:16px 16px 14px; text-align:left; background:#fff; border:1px solid var(--line); border-radius:8px; cursor:pointer; transition:border-color .15s, box-shadow .15s, transform .15s; font:inherit; color:inherit; }
+    .person:hover { border-color:#9fcfc5; box-shadow:0 8px 22px rgba(8,127,120,.10); transform:translateY(-1px); }
+    .person[aria-pressed="true"] { border-color:var(--teal); box-shadow:0 0 0 2px var(--teal) inset, 0 8px 22px rgba(8,127,120,.12); }
+    .avatar { display:inline-grid; place-items:center; width:34px; height:34px; margin-bottom:10px; color:#fff; background:var(--teal); border-radius:50%; font:700 13px Poppins,Arial,sans-serif; }
+    .person .name { display:block; margin-bottom:8px; font-size:17px; }
+    .person .money { display:block; color:var(--teal-dark); font:700 20px Poppins,Arial,sans-serif; }
+    .person .meta { display:block; margin-top:4px; color:var(--muted); font:11px Poppins,Arial,sans-serif; }
+    .person .meta.bad { color:#a33229; }
+
+    /* Receipts */
+    .receipts { display:grid; grid-template-columns:repeat(auto-fill, minmax(330px, 1fr)); gap:14px; }
+    .receipt { position:relative; padding:16px 18px 12px; background:#fffefa; border:1px solid #e3e6dc; border-radius:3px; box-shadow:0 2px 0 #eef0e8, 0 10px 22px rgba(28,62,54,.05); }
+    .receipt::after { content:''; position:absolute; left:0; right:0; bottom:-6px; height:6px; background:radial-gradient(circle at 5px 0, transparent 5px, #fffefa 5.5px) repeat-x; background-size:10px 6px; }
+    .receipt.returned { background:#fff8f6; }
+    .r-head { display:flex; justify-content:space-between; align-items:baseline; gap:10px; padding-bottom:8px; border-bottom:1px dashed #cfd6cf; }
+    .r-no { font:700 15px Consolas,'Courier New',monospace; color:var(--ink); }
+    .r-when { color:var(--muted); font:11px Poppins,Arial,sans-serif; text-align:right; }
+    .r-by { margin:8px 0 6px; color:var(--teal-dark); font:700 10px Poppins,Arial,sans-serif; letter-spacing:1px; text-transform:uppercase; }
+    .r-lines { width:100%; border-collapse:collapse; font:12px Consolas,'Courier New',monospace; }
+    .r-lines td { padding:3px 0; vertical-align:top; }
+    .r-lines td.q { width:52px; color:var(--muted); }
+    .r-lines td.a { width:70px; text-align:right; }
+    .r-lines tr.hit td { background:#fff3c4; }
+    .r-lines tr.hit td:first-child { box-shadow:-6px 0 0 #fff3c4; }
+    .r-lines tr.hit td:last-child { box-shadow:6px 0 0 #fff3c4; }
+    .r-lines tr.ret td { color:#a33229; }
+    .r-total { display:flex; justify-content:space-between; margin-top:8px; padding-top:8px; border-top:1px dashed #cfd6cf; font:700 13px Consolas,'Courier New',monospace; }
+    .badge { display:inline-block; margin-left:6px; padding:2px 6px; color:#a33229; background:#f9dfda; border-radius:3px; font:700 9px Poppins,Arial,sans-serif; letter-spacing:.6px; text-transform:uppercase; vertical-align:middle; }
+
+    /* Products */
+    .p-table { width:100%; border-collapse:collapse; }
+    .p-table th { padding:11px 13px; color:var(--muted); background:#fafbf9; border-bottom:1px solid var(--line); text-align:left; font:700 10px Poppins,Arial,sans-serif; letter-spacing:.8px; text-transform:uppercase; }
+    .p-table td { padding:12px 13px; border-bottom:1px solid var(--line); font:12px Poppins,Arial,sans-serif; vertical-align:top; }
+    .p-table td.num, .p-table th.num { text-align:right; white-space:nowrap; }
+    .p-table td.num { font:600 14px Poppins,Arial,sans-serif; }
+    .p-name { font:15px Poppins,Arial,sans-serif; }
+    .p-id { color:var(--muted); font:10px Poppins,Arial,sans-serif; }
+    .p-row { cursor:pointer; }
+    .p-row:hover td { background:#f6faf8; }
+    .p-row .caret { display:inline-block; width:14px; color:var(--teal); transition:transform .15s; }
+    .p-row.open .caret { transform:rotate(90deg); }
+    .p-detail td { padding:0 13px 14px 40px; background:#fbfdfc; }
+    .sold-in { display:flex; flex-wrap:wrap; gap:6px; padding-top:10px; }
+    .sold { display:inline-flex; align-items:center; gap:7px; padding:6px 9px; background:#fff; border:1px solid var(--line); border-radius:5px; font:11px Poppins,Arial,sans-serif; cursor:pointer; }
+    .sold:hover { border-color:var(--teal); }
+    .sold b { font:700 12px Consolas,'Courier New',monospace; color:var(--ink); }
+    .sold .who { color:var(--teal-dark); font-weight:700; text-transform:uppercase; font-size:10px; }
+    .sold .x { padding:1px 6px; color:#fff; background:var(--teal); border-radius:999px; font-weight:700; font-size:10px; }
+    .sold.ret { border-color:#f0c5bd; }
+    .sold.ret .x { background:#a33229; }
+    mark { padding:0 2px; background:#ffe58a; border-radius:2px; }
+
+    .empty { padding:46px 20px; color:var(--muted); text-align:center; font:13px/1.6 Poppins,Arial,sans-serif; }
+    .empty strong { display:block; margin-bottom:4px; color:var(--ink); font:18px Poppins,Arial,sans-serif; font-weight:500; }
+    .more { margin:16px 0 0; color:var(--amber); font:12px Poppins,Arial,sans-serif; text-align:center; }
+    @media (max-width:760px) {
+      header { display:grid; gap:16px; margin-top:22px; padding:21px 14px 15px; }
+      h1 { white-space:normal; }
+      main { padding:14px 12px 32px; }
+      .panel { padding:16px; }
+      .bar-row { grid-template-columns:1fr; gap:4px; }
+      .receipts { grid-template-columns:1fr; }
+      .totals .when { margin-left:0; }
+    }
+  </style>
+</head>
+<body>
+<div class="shell">
+  <header>
+    <div class="page-title"><p class="eyebrow">Lora sales</p><h1>Products sold</h1></div>
+    <nav class="nav" aria-label="Main navigation"><a class="nav-link" href="/stock/">Main stock</a><a class="nav-link" href="/stock/product-matrix/">Branch stock matrix</a><a class="nav-link" href="/stock/movement-adjustments/">Movement adjustments</a><a class="nav-link" href="/stock/movements/history/">Product movements</a><a class="nav-link" href="/stock/restore/">Branch restore</a><a class="nav-link" href="/products/deleted/">Deleted products</a><a class="nav-link" href="/products/case-links/">Parent / child</a>{% if user.is_superuser %}<a class="nav-link" href="/pos-users/">POS users</a>{% endif %}<a class="nav-link" href="/products/renamed/">Renamed products</a><a class="nav-link" href="/sales/reports/">Sales reports</a><a class="nav-link" href="/sales/products/" aria-current="page">Products sold</a><a class="nav-link" href="/">Sale control</a><a class="nav-link" href="/history/">Cancellation history</a><a class="nav-link" href="/stock/settings/">Settings</a>{% if user.is_superuser %}<a class="nav-link" href="/users/">User accounts</a>{% endif %}<form method="post" action="/logout/" class="logout-form">{% csrf_token %}<button type="submit" class="logout-button">Sign out</button></form></nav>
+  </header>
+  <main>
+    <section class="panel">
+      <div class="bar">
+        <div class="bar-row"><span class="bar-label">Branch</span><div class="bar-items" id="branch-chips"><span class="dash">Loading branches…</span></div></div>
+        <div class="bar-row"><span class="bar-label">Dates</span><div class="bar-items">
+          <input type="date" id="from" max="{{ today }}" value="{{ today }}"><span class="dash">to</span><input type="date" id="to" max="{{ today }}" value="{{ today }}">
+          <button class="chip small" type="button" data-range="0">Today</button><button class="chip small" type="button" data-range="1">Yesterday</button><button class="chip small" type="button" data-range="7">Last 7 days</button><button class="chip small" type="button" data-range="30">Last 30 days</button>
+        </div></div>
+        <div class="bar-row"><span class="bar-label">Person</span><div class="bar-items" id="person-chips"><span class="dash">Choose a branch first.</span></div></div>
+        <div class="bar-row"><span class="bar-label">Product</span><div class="bar-items">
+          <div class="search"><svg viewBox="0 0 24 24" fill="none" stroke-width="2.4" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg><input id="q" type="search" placeholder="Search a product name or ID to see which receipts sold it" autocomplete="off"><button type="button" id="clear-q" title="Clear" hidden>&times;</button></div>
+        </div></div>
+      </div>
+      <div class="totals" id="totals" hidden></div>
+      <p class="note" id="note" role="status"></p>
+    </section>
+
+    <section class="panel" id="results" hidden>
+      <div class="tabs" role="tablist">
+        <button class="tab" role="tab" type="button" data-view="people" aria-selected="true">By person</button>
+        <button class="tab" role="tab" type="button" data-view="products" aria-selected="false">By product</button>
+      </div>
+      <div id="view"></div>
+    </section>
+  </main>
+</div>
+<script>
+  const $ = selector => document.querySelector(selector);
+  const today = '{{ today }}';
+  const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#039;'}[c]));
+  const money = value => '$' + Number(value || 0).toLocaleString(undefined, { minimumFractionDigits:2, maximumFractionDigits:2 });
+  const qty = value => Number(value || 0).toLocaleString(undefined, { maximumFractionDigits:3 });
+  const day = value => new Date(value + 'T00:00').toLocaleDateString(undefined, { day:'numeric', month:'short', year:'numeric' });
+  const clock = value => /^\d{3,4}$/.test(String(value || '')) ? String(value).padStart(4, '0').replace(/(\d\d)(\d\d)/, '$1:$2') : String(value || '');
+  const initials = name => String(name || '?').trim().split(/\s+/).slice(0, 2).map(part => part[0]).join('').toUpperCase();
+  const state = { branch: localStorage.getItem('productSalesBranch') || '', cashier: '', view: 'people', data: null, open: new Set() };
+  let timer = null;
+  let requestNo = 0;
+
+  function highlight(text) {
+    const query = $('#q').value.trim();
+    const safe = esc(text);
+    if (!query) return safe;
+    const index = String(text).toLowerCase().indexOf(query.toLowerCase());
+    if (index < 0) return safe;
+    return esc(String(text).slice(0, index)) + '<mark>' + esc(String(text).slice(index, index + query.length)) + '</mark>' + esc(String(text).slice(index + query.length));
+  }
+
+  function shiftDay(iso, days) {
+    const date = new Date(iso + 'T12:00:00Z');
+    date.setUTCDate(date.getUTCDate() - days);
+    return date.toISOString().slice(0, 10);
+  }
+
+  function renderBranches(branches) {
+    if (!branches.length) {
+      $('#branch-chips').innerHTML = '<span class="dash">No branch has sent sales yet.</span>';
+      return;
+    }
+    if (!branches.some(b => b.branch === state.branch)) state.branch = '';
+    $('#branch-chips').innerHTML = branches.map(b => `<button class="chip${b.has_lines ? '' : ' waiting'}" type="button" data-branch="${esc(b.branch)}" aria-pressed="${b.branch === state.branch}" title="${b.has_lines ? '' : 'No receipt lines yet: update POSViewer at this branch to 1.58'}">${esc(b.branch)}</button>`).join('');
+  }
+
+  function renderPeopleChips(data) {
+    if (!state.branch) { $('#person-chips').innerHTML = '<span class="dash">Choose a branch first.</span>'; return; }
+    const names = data.cashiers || [];
+    if (!names.length) { $('#person-chips').innerHTML = '<span class="dash">Nobody sold in these dates.</span>'; return; }
+    $('#person-chips').innerHTML = [`<button class="chip" type="button" data-cashier="" aria-pressed="${!state.cashier}">Everyone</button>`]
+      .concat(names.map(name => `<button class="chip" type="button" data-cashier="${esc(name)}" aria-pressed="${name.toLowerCase() === state.cashier.toLowerCase()}">${esc(name)}</button>`)).join('');
+  }
+
+  function renderTotals(data) {
+    if (!state.branch) { $('#totals').hidden = true; return; }
+    const total = data.people.reduce((sum, p) => sum + Number(p.total_usd), 0);
+    const items = data.people.reduce((sum, p) => sum + Number(p.items), 0);
+    const returns = data.people.reduce((sum, p) => sum + Number(p.returns_usd), 0);
+    const range = data.from === data.to ? day(data.from) : `${day(data.from)} – ${day(data.to)}`;
+    const query = $('#q').value.trim();
+    $('#totals').hidden = false;
+    $('#totals').innerHTML = query
+      ? `<span class="t main">Matching receipts <strong>${qty(data.receipt_count)}</strong></span><span class="t">Products found <strong>${qty(data.products.length)}</strong></span><span class="when">${esc(state.branch)} · ${esc(range)}</span>`
+      : `<span class="t main">Sold <strong>${money(total)}</strong></span><span class="t">Receipts <strong>${qty(data.receipt_count)}</strong></span><span class="t">Items <strong>${qty(items)}</strong></span>${returns ? `<span class="t bad">Returns <strong>${money(returns)}</strong></span>` : ''}<span class="when">${esc(state.branch)} · ${esc(range)}</span>`;
+  }
+
+  function receiptCard(r) {
+    return `<article class="receipt${r.returned ? ' returned' : ''}" id="r-${esc(r.date)}-${esc(r.invoice)}">
+      <div class="r-head"><span class="r-no">#${esc(r.invoice)}${r.returned ? '<span class="badge">Returned</span>' : ''}</span><span class="r-when">${esc(day(r.date))}${r.time ? '<br>' + esc(clock(r.time)) : ''}</span></div>
+      <div class="r-by">Sold by ${esc(r.cashier)}</div>
+      <table class="r-lines">${r.lines.map(l => `<tr class="${l.match ? 'hit' : ''}${l.returned ? ' ret' : ''}"><td class="q">${qty(l.quantity)} ×</td><td>${highlight(l.name)}${l.returned ? ' (returned)' : ''}</td><td class="a">${money(l.total_usd)}</td></tr>`).join('')}</table>
+      <div class="r-total"><span>${qty(r.items)} item${Number(r.items) === 1 ? '' : 's'}</span><span>${money(r.total_usd)}</span></div>
+    </article>`;
+  }
+
+  function renderPeopleView(data) {
+    const query = $('#q').value.trim();
+    const people = query ? '' : `<div class="people">${data.people.map(p => `<button class="person" type="button" data-cashier="${esc(p.cashier)}" aria-pressed="${p.cashier.toLowerCase() === state.cashier.toLowerCase()}">
+        <span class="avatar">${esc(initials(p.cashier))}</span><span class="name">${esc(p.cashier)}</span>
+        <span class="money">${money(p.total_usd)}</span>
+        <span class="meta">${qty(p.receipts)} receipt${p.receipts === 1 ? '' : 's'} · ${qty(p.items)} items</span>
+        ${Number(p.returns_usd) ? `<span class="meta bad">Returns ${money(p.returns_usd)}</span>` : ''}
+      </button>`).join('')}</div>`;
+    const heading = query ? `<p class="sub">Receipts that sold “${esc(query)}”. The matching lines are highlighted.</p>` : `<p class="sub">${state.cashier ? `Receipts by ${esc(state.cashier)}.` : 'Every receipt, newest first. Click a person to see only theirs.'}</p>`;
+    const receipts = data.receipts.length ? `<div class="receipts">${data.receipts.map(receiptCard).join('')}</div>` : `<div class="empty"><strong>No receipts</strong>${query ? 'No receipt in these dates sold a product like that.' : 'Nothing was sold in these dates.'}</div>`;
+    const more = data.truncated ? `<p class="more">Showing the newest ${qty(data.receipts.length)} of ${qty(data.receipt_count)} receipts. Choose fewer days or a person to see the rest.</p>` : '';
+    return people + heading + receipts + more;
+  }
+
+  function renderProductsView(data) {
+    if (!data.products.length) return `<div class="empty"><strong>No products</strong>Nothing matches in these dates.</div>`;
+    return `<table class="p-table"><thead><tr><th>Product</th><th class="num">Qty sold</th><th class="num">Sold for</th><th class="num">Receipts</th></tr></thead><tbody>${data.products.map(p => {
+      const open = state.open.has(p.product_id) || (data.products.length === 1);
+      return `<tr class="p-row${open ? ' open' : ''}" data-product="${p.product_id}"><td><span class="caret">›</span> <span class="p-name">${highlight(p.name)}</span> <span class="p-id">#${p.product_id}</span></td><td class="num">${qty(p.quantity)}</td><td class="num">${money(p.total_usd)}</td><td class="num">${qty(p.receipt_count)}</td></tr>
+        <tr class="p-detail" ${open ? '' : 'hidden'}><td colspan="4"><div class="sold-in">${p.receipts.map(r => `<span class="sold${r.returned ? ' ret' : ''}" data-goto="r-${esc(r.date)}-${esc(r.invoice)}" title="Open receipt"><b>#${esc(r.invoice)}</b><span class="who">${esc(r.cashier)}</span><span>${esc(day(r.date))}${r.time ? ' ' + esc(clock(r.time)) : ''}</span><span class="x">× ${qty(r.quantity)}</span>${r.returned ? '<span class="badge">Returned</span>' : ''}</span>`).join('')}${p.receipt_count > p.receipts.length ? `<span class="dash">and ${qty(p.receipt_count - p.receipts.length)} more</span>` : ''}</div></td></tr>`;
+    }).join('')}</tbody></table>`;
+  }
+
+  function render() {
+    const data = state.data;
+    if (!data) return;
+    renderBranches(data.branches);
+    renderPeopleChips(data);
+    renderTotals(data);
+    $('#results').hidden = !state.branch;
+    document.querySelectorAll('.tab').forEach(tab => tab.setAttribute('aria-selected', String(tab.dataset.view === state.view)));
+    if (state.branch) {
+      const chosen = data.branches.find(b => b.branch === state.branch);
+      $('#view').innerHTML = chosen && !chosen.has_lines
+        ? `<div class="empty"><strong>No receipt lines from ${esc(state.branch)} yet</strong>Install POSViewer 1.58 at this branch. It sends every receipt line, for the last 31 days too.</div>`
+        : (state.view === 'people' ? renderPeopleView(data) : renderProductsView(data));
+    }
+  }
+
+  async function load() {
+    const number = ++requestNo;
+    const params = new URLSearchParams({ branch: state.branch, from: $('#from').value, to: $('#to').value, cashier: state.cashier, q: $('#q').value.trim() });
+    $('#note').className = 'note';
+    $('#note').textContent = state.branch ? 'Loading…' : 'Choose a branch to see what was sold.';
+    try {
+      const response = await fetch(`/api/sales/products/?${params}`, { cache:'no-store' });
+      const data = await response.json().catch(() => ({}));
+      if (number !== requestNo) return;
+      if (!response.ok) throw new Error(data.message || 'Sales could not be loaded.');
+      state.data = data;
+      $('#note').textContent = state.branch ? `Updated ${new Date().toLocaleTimeString(undefined, { timeStyle:'short' })}` : 'Choose a branch to see what was sold.';
+      render();
+    } catch (error) {
+      if (number !== requestNo) return;
+      $('#note').className = 'note error';
+      $('#note').textContent = error.message;
+    }
+  }
+
+  document.addEventListener('click', event => {
+    const branch = event.target.closest('[data-branch]');
+    if (branch) { state.branch = branch.dataset.branch; state.cashier = ''; state.open.clear(); localStorage.setItem('productSalesBranch', state.branch); return load(); }
+    const cashier = event.target.closest('[data-cashier]');
+    if (cashier) { state.cashier = cashier.dataset.cashier.toLowerCase() === state.cashier.toLowerCase() ? '' : cashier.dataset.cashier; return load(); }
+    const tab = event.target.closest('[data-view]');
+    if (tab) { state.view = tab.dataset.view; return render(); }
+    const range = event.target.closest('[data-range]');
+    if (range) {
+      const days = Number(range.dataset.range);
+      $('#to').value = days === 1 ? shiftDay(today, 1) : today;
+      $('#from').value = days === 0 ? today : days === 1 ? shiftDay(today, 1) : shiftDay(today, days - 1);
+      return load();
+    }
+    const goto = event.target.closest('[data-goto]');
+    if (goto) {
+      state.view = 'people';
+      render();
+      const card = document.getElementById(goto.dataset.goto);
+      if (card) { card.scrollIntoView({ behavior:'smooth', block:'center' }); card.animate([{ boxShadow:'0 0 0 3px #087f78' }, { boxShadow:'0 0 0 0 transparent' }], { duration:1600 }); }
+      return;
+    }
+    const row = event.target.closest('.p-row');
+    if (row) {
+      const id = Number(row.dataset.product);
+      state.open.has(id) ? state.open.delete(id) : state.open.add(id);
+      row.classList.toggle('open');
+      row.nextElementSibling.hidden = !row.classList.contains('open');
+    }
+  });
+  ['#from', '#to'].forEach(id => $(id).addEventListener('change', load));
+  $('#q').addEventListener('input', () => {
+    $('#clear-q').hidden = !$('#q').value;
+    clearTimeout(timer);
+    timer = setTimeout(load, 300);
+  });
+  $('#clear-q').addEventListener('click', () => { $('#q').value = ''; $('#clear-q').hidden = true; load(); });
+  load();
+</script>
+</body>
+</html>

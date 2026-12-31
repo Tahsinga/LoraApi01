@@ -3140,6 +3140,58 @@ public sealed class BranchSyncDashboardForm : Form
         return table;
     }
 
+    /// <summary>Every product line of the day's receipts, for Lora's Products sold page.</summary>
+    private List<object> LoadSaleLines(string branchName, DateTime saleDate)
+    {
+        using var connection = new SqlConnection(_settings.BuildConnectionString());
+        connection.Open();
+        const string query = @"
+            SELECT
+                CAST(m.InvoiceNum AS nvarchar(100)) AS InvoiceNumber,
+                COALESCE(NULLIF(LTRIM(RTRIM(m.DoneBy)), ''), 'Unknown') AS Cashier,
+                COALESCE(LTRIM(RTRIM(m.TranTime)), '') AS SaleTime,
+                m.ProductID,
+                COALESCE(NULLIF(LTRIM(RTRIM(p.ProductDesc)), ''), NULLIF(LTRIM(RTRIM(m.TranDescription)), ''), '') AS ProductName,
+                CAST(COALESCE(m.Quantity, 0) AS decimal(28, 3)) AS Quantity,
+                CAST((
+                    (COALESCE(m.Quantity, 0) * COALESCE(m.SellingPrice, 0))
+                    - COALESCE(m.DiscountAmt, 0)
+                    - CASE WHEN ROW_NUMBER() OVER (PARTITION BY m.InvoiceNum ORDER BY m.ProductID, m.EntryNo) = 1
+                           THEN COALESCE(m.InvDiscount, 0)
+                                / CASE WHEN COALESCE(m.ReceiptDisplayRate, 0) = 0 THEN 1 ELSE m.ReceiptDisplayRate END
+                           ELSE 0 END
+                    + COALESCE(m.TaxAmt, 0)
+                ) AS decimal(28, 6)) AS LineTotal,
+                CASE WHEN ISNULL(m.DateCancelled, 0) <> 0 THEN 1 ELSE 0 END AS Returned
+            FROM [dbo].[Movement] AS m
+            LEFT JOIN [dbo].[Products] AS p ON p.ProductID = m.ProductID
+            WHERE m.TranDate = @reportDate
+              AND m.TranCode IN (3, 4)
+              AND UPPER(CAST(m.Branch AS nvarchar(100))) = UPPER(@branch)
+              AND ISNULL(m.IsStockIn, 0) = 0
+            ORDER BY m.InvoiceNum, m.EntryNo;";
+        using var command = new SqlCommand(query, connection) { CommandTimeout = BranchSqlCommandTimeoutSeconds };
+        command.Parameters.Add("@reportDate", SqlDbType.Int).Value = int.Parse(saleDate.ToString("yyyyMMdd", CultureInfo.InvariantCulture), CultureInfo.InvariantCulture);
+        command.Parameters.AddWithValue("@branch", branchName);
+        var lines = new List<object>();
+        using var reader = command.ExecuteReader();
+        while (reader.Read())
+        {
+            lines.Add(new
+            {
+                invoice = reader.GetString(0),
+                cashier = reader.GetString(1),
+                time = reader.GetString(2),
+                product_id = reader.IsDBNull(3) ? 0 : reader.GetInt32(3),
+                product_name = reader.GetString(4),
+                quantity = reader.GetDecimal(5),
+                total_usd = reader.GetDecimal(6),
+                returned = reader.GetInt32(7) == 1,
+            });
+        }
+        return lines;
+    }
+
     /// <summary>
     /// Sends each day's end-of-day report figures to Lora when they changed, so the Sales reports page
     /// can show and print them for any day. Earlier days are checked at start-up and then hourly: a
@@ -3188,6 +3240,7 @@ public sealed class BranchSyncDashboardForm : Form
             foreach (var saleDate in saleDates)
             {
                 var summary = await Task.Run(() => ReceiptPrinter.BuildSalesDaySummary(LoadCashierSales(branchName, saleDate)));
+                var lines = await Task.Run(() => LoadSaleLines(branchName, saleDate));
                 var previouslySent = _publishedSalesDays.GetValueOrDefault(saleDate);
                 var hadReturn = recheck.Contains(saleDate);
                 if (summary.cashiers.Count == 0 && previouslySent is null && !hadReturn)
@@ -3203,6 +3256,7 @@ public sealed class BranchSyncDashboardForm : Form
                     summary.receipts,
                     summary.cashiers,
                     summary.cancelled,
+                    lines,
                 });
                 if (payload == previouslySent)
                 {

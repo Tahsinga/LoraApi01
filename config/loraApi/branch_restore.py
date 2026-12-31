@@ -16,6 +16,8 @@ set @Apply = 0 in the script for a dry run that saves nothing.
 from decimal import Decimal
 from pathlib import Path
 
+from .quantum_password import encrypt_quantum_password
+
 # Quantum company id the branch POS uses (POSViewer BranchSyncDashboardForm.BranchCompanyId).
 POS_COMPANY_ID = 412
 VALUES_BATCH_SIZE = 500  # SQL Server allows at most 1000 rows per VALUES list
@@ -28,7 +30,9 @@ RESTORE_SQL_BODY = """\
 BEGIN TRANSACTION;
 
 DECLARE @ProductsUpdated int = 0, @ProductsAdded int = 0, @StockRowsSet int = 0, @StockRowsAdded int = 0,
-    @ProductsMoved int = 0, @StockRowsMoved int = 0, @Locked int;
+    @ProductsMoved int = 0, @StockRowsMoved int = 0, @Locked int,
+    @UsersInBackup int = 0, @UsersAdded int = 0, @UsersUpdated int = 0, @UserPagesAdded int = 0,
+    @UserPassword varchar(max) = NULL, @UsersNote nvarchar(400) = N'no users in this script';
 
 -- 0) Lock the product and stock tables until the restore finishes, so the branch sync
 --    (POSViewer) cannot add the same products halfway through.
@@ -118,7 +122,54 @@ WHERE NOT EXISTS (
     WHERE s.ProductID = r.ProductID AND s.coid = @CompanyId AND s.branch = @Branch);
 SET @StockRowsAdded = @@ROWCOUNT;
 
--- 4) Result.
+-- 4) POS users (website scripts only; the Main computer has no copy of them).
+--    New users get the password chosen on the website. Users already in this
+--    database keep their password; their roles and active state are brought back.
+IF OBJECT_ID(N'tempdb..#RestoreUsers') IS NOT NULL AND OBJECT_ID(N'dbo.Users', N'U') IS NOT NULL
+BEGIN
+    SELECT @UsersInBackup = COUNT(*) FROM #RestoreUsers;
+    SELECT @UserPassword = Pwd FROM #RestorePasswords WHERE CompanyId = @CompanyId;
+
+    UPDATE u
+    SET u.IsAdmin = r.IsAdmin, u.IsSup = r.IsSup, u.IsActive = r.IsActive,
+        u.RealName = CASE WHEN r.RealName = '' THEN u.RealName ELSE r.RealName END
+    FROM dbo.Users AS u
+    JOIN #RestoreUsers AS r ON r.Username = u.Username;
+    SET @UsersUpdated = @@ROWCOUNT;
+
+    INSERT INTO dbo.Users (Username, [Password], IsAdmin, coid, IsSup, Branch, IsAllBranches,
+        IsActive, RealName, DateCreated, CreatedBy)
+    SELECT r.Username, ISNULL(@UserPassword, ''), r.IsAdmin, @CompanyId, r.IsSup, r.UserBranch, r.IsAllBranches,
+        r.IsActive, r.RealName, CONVERT(int, CONVERT(varchar(8), GETDATE(), 112)), 'LoraRestore'
+    FROM #RestoreUsers AS r
+    WHERE NOT EXISTS (SELECT 1 FROM dbo.Users AS u WHERE u.Username = r.Username);
+    SET @UsersAdded = @@ROWCOUNT;
+
+    -- Cashiers and supervisors need their screens (Enter Sales ...). Admins see everything.
+    IF OBJECT_ID(N'dbo.AC_AllowedPages', N'U') IS NOT NULL AND OBJECT_ID(N'dbo.AC_Roles', N'U') IS NOT NULL
+    BEGIN
+        INSERT INTO dbo.AC_AllowedPages (coid, username, AllowedPage)
+        SELECT DISTINCT @CompanyId, r.Username, pages.AllowedPages
+        FROM #RestoreUsers AS r
+        JOIN dbo.AC_Roles AS pages
+          ON pages.RoleName = CASE WHEN r.IsSup = 1 THEN 'SUPERVISOR WITH SALES' ELSE 'SALES ONLY' END
+         AND pages.coid = @CompanyId
+        WHERE r.IsAdmin = 0
+          AND pages.AllowedPages <> 'Log Out'
+          AND EXISTS (SELECT 1 FROM dbo.Users AS u WHERE u.Username = r.Username)
+          AND NOT EXISTS (SELECT 1 FROM dbo.AC_AllowedPages AS a WHERE a.username = r.Username);
+        SET @UserPagesAdded = @@ROWCOUNT;
+    END
+
+    SET @UsersNote = CASE
+        WHEN @UserPassword IS NULL AND @UsersAdded > 0
+            THEN N'Users added WITHOUT a password (this database uses company ' + CAST(@CompanyId AS nvarchar(12))
+                 + N'). Start POSViewer, then set each password on Lora > POS users > Password.'
+        WHEN @UsersAdded > 0 THEN N'New users log in with the password chosen on the website. Change it on Lora > POS users > Password.'
+        ELSE N'All users were already here and kept their passwords.' END;
+END
+
+-- 5) Result.
 SELECT @Branch AS Branch,
     @CompanyId AS CompanyId,
     CASE WHEN EXISTS (SELECT 1 FROM dbo.Branches WHERE Branch = @Branch) THEN N'yes'
@@ -137,6 +188,11 @@ SELECT @Branch AS Branch,
     (SELECT COUNT(*) FROM dbo.Products AS p
         WHERE p.coid = @CompanyId AND p.IsActive = 1
           AND p.ProductID IN (SELECT ProductID FROM #RestoreProducts)) AS ProductsQuantumShows,
+    @UsersInBackup AS UsersInBackup,
+    @UsersAdded AS UsersAdded,
+    @UsersUpdated AS UsersUpdated,
+    @UserPagesAdded AS UserScreensAdded,
+    @UsersNote AS Users,
     CASE WHEN @Apply = 1 THEN N'RESTORED - start the branch sync (POSViewer) again.'
          ELSE N'DRY RUN - nothing was saved. Set @Apply = 1 and run again to restore.' END AS Result;
 
@@ -145,6 +201,8 @@ IF @Apply = 1 COMMIT TRANSACTION; ELSE ROLLBACK TRANSACTION;
 -- (a dry run's ROLLBACK already removed #NewProducts)
 IF OBJECT_ID(N'tempdb..#NewProducts') IS NOT NULL DROP TABLE #NewProducts;
 IF OBJECT_ID(N'tempdb..#RestoreProducts') IS NOT NULL DROP TABLE #RestoreProducts;
+IF OBJECT_ID(N'tempdb..#RestoreUsers') IS NOT NULL DROP TABLE #RestoreUsers;
+IF OBJECT_ID(N'tempdb..#RestorePasswords') IS NOT NULL DROP TABLE #RestorePasswords;
 """
 
 
@@ -157,7 +215,7 @@ def sql_number(value):
     return format(Decimal(str(value or 0)).normalize(), 'f')
 
 
-def restore_header(branch, source, generated_at, product_count, total_units, stock_as_of):
+def restore_header(branch, source, generated_at, product_count, total_units, stock_as_of, user_count=None):
     lines = [
         '/* ==========================================================================',
         '   LORA - restore branch stock into a Quantum POS database',
@@ -167,6 +225,9 @@ def restore_header(branch, source, generated_at, product_count, total_units, sto
         f'   Generated:    {generated_at}',
         f'   Stock as of:  {stock_as_of}',
         f'   Products:     {product_count}   (total units {sql_number(total_units)})',
+    ] + ([
+        f'   POS users:    {user_count}   (new ones get the password chosen on the website)',
+    ] if user_count else []) + [
         '',
         '   HOW TO USE',
         '   1. Install Quantum POS on the PC and create the empty database first.',
@@ -174,6 +235,7 @@ def restore_header(branch, source, generated_at, product_count, total_units, sto
         '   3. Open this file in SQL Server Management Studio, connected to the',
         '      branch Quantum database (pick it in the database list at the top).',
         '   4. Press Execute once. It RESTORES straight away and shows the totals.',
+        '      Website scripts also put back the POS users and their screens.',
         '      (To only preview first, change @Apply = 1 to @Apply = 0 below.)',
         '   5. Start POSViewer. Stock transfers still queued on the website are',
         '      applied by the sync as usual.',
@@ -205,6 +267,8 @@ def restore_header(branch, source, generated_at, product_count, total_units, sto
         'END',
         '',
         "IF OBJECT_ID(N'tempdb..#RestoreProducts') IS NOT NULL DROP TABLE #RestoreProducts;",
+        "IF OBJECT_ID(N'tempdb..#RestoreUsers') IS NOT NULL DROP TABLE #RestoreUsers;",
+        "IF OBJECT_ID(N'tempdb..#RestorePasswords') IS NOT NULL DROP TABLE #RestorePasswords;",
         'CREATE TABLE #RestoreProducts (',
         '    ProductID int NOT NULL PRIMARY KEY,',
         '    ProductDesc nvarchar(250) NOT NULL,',
@@ -241,11 +305,57 @@ def restore_values(rows):
     return '\n'.join(out) + '\n'
 
 
-def build_restore_script(branch, rows, source, generated_at, stock_as_of):
+# Quantum stores a password encrypted with the company id, so the script carries it for the
+# company the branches use. Elsewhere users are added without one (set it on POS users).
+USER_PASSWORD_COMPANY_IDS = (POS_COMPANY_ID,)
+
+
+def restore_users(users, password):
+    """#RestoreUsers and #RestorePasswords. users: dicts like BranchPosUser rows."""
+    if not users:
+        return ''
+    out = [
+        '-- POS users as the branch last reported them (passwords are never sent to Lora).',
+        'CREATE TABLE #RestoreUsers (',
+        '    Username varchar(50) NOT NULL PRIMARY KEY,',
+        '    RealName varchar(50) NOT NULL,',
+        '    IsAdmin bit NOT NULL,',
+        '    IsSup bit NOT NULL,',
+        '    IsActive bit NOT NULL,',
+        '    UserBranch varchar(50) NOT NULL,',
+        '    IsAllBranches bit NOT NULL',
+        ');',
+        'INSERT INTO #RestoreUsers (Username, RealName, IsAdmin, IsSup, IsActive, UserBranch, IsAllBranches) VALUES',
+        ',\n'.join(
+            '({name}, {real}, {admin}, {sup}, {active}, {branch}, {every})'.format(
+                name=sql_text(user['username'][:50])[1:],
+                real=sql_text((user['real_name'] or '')[:50])[1:],
+                admin=int(bool(user['is_admin'])),
+                sup=int(bool(user['is_supervisor'])),
+                active=int(bool(user['is_active'])),
+                branch=sql_text((user['user_branch'] or '')[:50])[1:],
+                every=int(bool(user['is_all_branches'])),
+            )
+            for user in users
+        ) + ';',
+        '',
+        '-- The new users\' password, encrypted the Quantum way for each possible company id.',
+        'CREATE TABLE #RestorePasswords (CompanyId int NOT NULL PRIMARY KEY, Pwd varchar(200) NOT NULL);',
+    ]
+    ids = list(dict.fromkeys(USER_PASSWORD_COMPANY_IDS))
+    for start in range(0, len(ids), VALUES_BATCH_SIZE):
+        out.append('INSERT INTO #RestorePasswords (CompanyId, Pwd) VALUES')
+        out.append(',\n'.join(f"({coid}, '{encrypt_quantum_password(password, coid)}')" for coid in ids[start:start + VALUES_BATCH_SIZE]) + ';')
+    return '\n'.join(out) + '\n\n'
+
+
+def build_restore_script(branch, rows, source, generated_at, stock_as_of, users=(), user_password=''):
     total_units = sum((Decimal(str(row['quantity'] or 0)) for row in rows), Decimal('0'))
+    users = list(users) if user_password else []
     return (
-        restore_header(branch, source, generated_at, len(rows), total_units, stock_as_of)
+        restore_header(branch, source, generated_at, len(rows), total_units, stock_as_of, len(users))
         + restore_values(rows)
+        + restore_users(users, user_password)
         + RESTORE_SQL_BODY
     )
 

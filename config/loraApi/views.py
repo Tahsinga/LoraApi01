@@ -27,7 +27,7 @@ from django.utils.dateparse import parse_date, parse_datetime, parse_time
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.gzip import gzip_page
 
-from .models import BranchApiKey, BranchSalesDay, SalesReportPrint, BranchCaseReport, BranchCaseSetting, BranchPosReport, BranchPosUser, BranchShift, PosUserCommand, ProductCaseLink, BranchHeartbeat, BranchProductRemoval, BranchVisibility, DeletedProductSighting, DeletionRecord, InvoiceReprintRequest, MainStockBalance, ProductCatalog, ProductDeletionRequest, ProductIdCounter, ProductRename, ProductRenameBranch, RenameIgnoredBranch, SalesReportRequest, SalesReportSchedule, StockMovement, StockTransfer
+from .models import BranchApiKey, BranchSaleLine, BranchSalesDay, SalesReportPrint, BranchCaseReport, BranchCaseSetting, BranchPosReport, BranchPosUser, BranchShift, PosUserCommand, ProductCaseLink, BranchHeartbeat, BranchProductRemoval, BranchVisibility, DeletedProductSighting, DeletionRecord, InvoiceReprintRequest, MainStockBalance, ProductCatalog, ProductDeletionRequest, ProductIdCounter, ProductRename, ProductRenameBranch, RenameIgnoredBranch, SalesReportRequest, SalesReportSchedule, StockMovement, StockTransfer
 from .state_store import sync_users_to_state
 from .branch_restore import MAIN_FALLBACK_SQL, build_restore_script
 
@@ -665,11 +665,17 @@ def branch_restore_branches(request):
         if row['last_stock_update'] and (entry['last_stock_update'] is None or row['last_stock_update'] > entry['last_stock_update']):
             entry['last_stock_update'] = row['last_stock_update']
 
+    user_counts = {}
+    for row in BranchPosUser.objects.values('branch').annotate(count=Count('id')):
+        key = row['branch'].strip().casefold()
+        user_counts[key] = user_counts.get(key, 0) + row['count']
+
     branches = []
     for key, entry in sorted(totals.items()):
         seen = last_seen.get(key)
         branches.append({
             'branch': entry['branch'],
+            'users': user_counts.get(key.strip(), 0),
             'products': entry['products'],
             'units': str(entry['units']),
             'last_seen': seen.isoformat() if seen else None,
@@ -678,12 +684,23 @@ def branch_restore_branches(request):
     return JsonResponse({'status': 'ok', 'branches': branches})
 
 
+def branch_restore_users(branch):
+    """The branch's POS users as it last reported them, for the restore script."""
+    return list(BranchPosUser.objects.filter(branch__iexact=branch.strip()).order_by('username').values(
+        'username', 'real_name', 'is_active', 'is_admin', 'is_supervisor', 'user_branch', 'is_all_branches',
+    ))
+
+
 @login_required(login_url='/login/')
 def branch_restore_script(request):
-    if request.method != 'GET':
-        return JsonResponse({'status': 'error', 'message': 'Use GET method'}, status=405)
+    # POST (from the page) carries the password for restored users, so it never sits in a URL.
+    # GET still gives a stock-only script.
+    if request.method not in ('GET', 'POST'):
+        return JsonResponse({'status': 'error', 'message': 'Use GET or POST method'}, status=405)
 
-    branch = str(request.GET.get('branch', '')).strip()
+    data = request.POST if request.method == 'POST' else request.GET
+    branch = str(data.get('branch', '')).strip()
+    user_password = str(request.POST.get('user_password', '')) if request.method == 'POST' else ''
     if not branch or branch.casefold() == 'main':
         return JsonResponse({'status': 'error', 'message': 'Choose a branch to restore.'}, status=400)
     rows = branch_restore_rows(branch)
@@ -693,6 +710,11 @@ def branch_restore_script(request):
         return JsonResponse({'status': 'error', 'message': 'Branch names longer than 50 characters do not fit the Quantum database.'}, status=400)
 
     branch_name = rows[0]['branch']
+    users = branch_restore_users(branch_name)
+    if request.method == 'POST' and users and len(user_password) < 4:
+        return JsonResponse({'status': 'error', 'message': 'Enter a password of at least 4 characters for the restored POS users.'}, status=400)
+    if len(user_password) > 50:
+        return JsonResponse({'status': 'error', 'message': 'Use a password of at most 50 characters.'}, status=400)
     seen = branch_restore_last_seen().get(branch_name.casefold())
     last_update = max(row['updated_at'] for row in rows)
     as_of = seen or last_update
@@ -702,6 +724,8 @@ def branch_restore_script(request):
         source=f'Lora website (cloud database), requested by {request.user.get_username()}',
         generated_at=timezone.localtime().strftime('%Y-%m-%d %H:%M %Z'),
         stock_as_of=f"last branch sync {timezone.localtime(as_of).strftime('%Y-%m-%d %H:%M %Z')}",
+        users=users,
+        user_password=user_password,
     )
     safe_name = ''.join(char if char.isalnum() else '_' for char in branch_name).strip('_') or 'branch'
     response = HttpResponse(script, content_type='application/sql; charset=utf-8')
@@ -6802,6 +6826,28 @@ def publish_sales_day(request):
         ]
         if len(cashiers) > 1000:
             raise ValueError
+        # Receipt lines (POSViewer 1.58 and later). Older versions leave them out: keep what is there.
+        lines = None
+        if isinstance(payload.get('lines'), list):
+            if len(payload['lines']) > SALE_LINES_PER_DAY_LIMIT:
+                raise ValueError
+            lines = []
+            for item in payload['lines']:
+                product_id = int(item.get('product_id') or 0)
+                if not -2**31 <= product_id < 2**31:
+                    raise ValueError
+                lines.append(BranchSaleLine(
+                    branch=branch,
+                    sale_date=sale_date,
+                    invoice=str(item.get('invoice') or '').strip()[:100] or '?',
+                    cashier=str(item.get('cashier') or '').strip()[:150] or 'Unknown',
+                    sale_time=str(item.get('time') or '').strip()[:20],
+                    product_id=product_id,
+                    product_name=str(item.get('product_name') or '').strip()[:255],
+                    quantity=number(item.get('quantity')).quantize(Decimal('0.001'), rounding=ROUND_HALF_UP),
+                    total_usd=number(item.get('total_usd')),
+                    returned=bool(item.get('returned')),
+                ))
     except (AttributeError, TypeError, ValueError, InvalidOperation):
         return JsonResponse({'status': 'error', 'message': 'The sales figures are not valid.'}, status=400)
 
@@ -6812,8 +6858,15 @@ def publish_sales_day(request):
     day.cashiers = cashiers
     day.cancelled = cancelled
     day.updated_at = timezone.now()
-    day.save()
+    with transaction.atomic():
+        day.save()
+        if lines is not None:
+            BranchSaleLine.objects.filter(branch__iexact=branch, sale_date=sale_date).delete()
+            BranchSaleLine.objects.bulk_create(lines, batch_size=1000)
     return JsonResponse({'status': 'ok', 'branch': branch, 'sale_date': sale_date.isoformat(), 'users': len(cashiers)})
+
+
+SALE_LINES_PER_DAY_LIMIT = 50000
 
 
 @login_required(login_url='/login/')
@@ -7018,3 +7071,119 @@ def complete_branch_sales_report_print(request):
         job.completed_at = timezone.now()
         job.save(update_fields=['status', 'error', 'completed_at'])
     return JsonResponse({'status': 'ok', 'job_status': job.status})
+
+
+# --------------------------------------------------------------------------
+# Products sold: every receipt line, by cashier and by product.
+# --------------------------------------------------------------------------
+
+PRODUCT_SALES_MAX_DAYS = 93
+PRODUCT_SALES_MAX_RECEIPTS = 1500
+
+
+@login_required(login_url='/login/')
+def product_sales_page(request):
+    response = render(request, 'loraApi/product_sales.html', {'today': sales_shop_today().isoformat()})
+    response['Cache-Control'] = 'no-store, no-cache, must-revalidate, max-age=0'
+    return response
+
+
+@login_required(login_url='/login/')
+def product_sales_api(request):
+    if request.method != 'GET':
+        return JsonResponse({'status': 'error', 'message': 'Use GET method'}, status=405)
+    hidden = hidden_main_stock_branches()
+    names = {}
+    for name in list(BranchSalesDay.objects.values_list('branch', flat=True).distinct()) + list(BranchSaleLine.objects.values_list('branch', flat=True).distinct()):
+        clean = name.strip()
+        if clean and clean.lower() not in hidden and clean.lower() != 'main':
+            names.setdefault(clean.casefold(), clean)
+    with_lines = {name.strip().casefold() for name in BranchSaleLine.objects.values_list('branch', flat=True).distinct()}
+    branches = [{'branch': name, 'has_lines': key in with_lines} for key, name in sorted(names.items())]
+
+    today = sales_shop_today()
+    start = parse_date(str(request.GET.get('from', '')).strip()) or today
+    end = parse_date(str(request.GET.get('to', '')).strip()) or start
+    if end < start:
+        start, end = end, start
+    if (end - start).days >= PRODUCT_SALES_MAX_DAYS:
+        return JsonResponse({'status': 'error', 'message': f'Choose at most {PRODUCT_SALES_MAX_DAYS} days.'}, status=400)
+    result = {'status': 'ok', 'branches': branches, 'from': start.isoformat(), 'to': end.isoformat(),
+              'people': [], 'receipts': [], 'products': [], 'cashiers': [], 'truncated': False}
+
+    branch = str(request.GET.get('branch', '')).strip()
+    if not branch:
+        return JsonResponse(result)
+    if branch.lower() in hidden:
+        return JsonResponse({'status': 'error', 'message': 'That branch is hidden on the Settings page.'}, status=404)
+    rows = BranchSaleLine.objects.filter(branch__iexact=branch, sale_date__gte=start, sale_date__lte=end)
+    result['cashiers'] = sorted({name for name in rows.values_list('cashier', flat=True).distinct()}, key=str.casefold)
+    cashier = str(request.GET.get('cashier', '')).strip()
+    if cashier:
+        rows = rows.filter(cashier__iexact=cashier)
+    query = str(request.GET.get('q', '')).strip()[:100]
+
+    receipts = {}
+    products = {}
+    people = {}
+    for line in rows.order_by('-sale_date', '-sale_time', '-invoice', 'id').iterator(chunk_size=2000):
+        sign = Decimal('-1') if line.returned else Decimal('1')
+        key = (line.sale_date, line.invoice)
+        receipt = receipts.get(key)
+        if receipt is None:
+            receipt = receipts[key] = {
+                'invoice': line.invoice, 'date': line.sale_date.isoformat(), 'time': line.sale_time,
+                'cashier': line.cashier, 'total_usd': Decimal('0'), 'items': Decimal('0'),
+                'returned': False, 'lines': [], 'match': not query,
+            }
+        name = line.product_name or f'Product {line.product_id}'
+        matches = bool(query) and (query.casefold() in name.casefold() or query == str(line.product_id))
+        receipt['match'] = receipt['match'] or matches
+        receipt['returned'] = receipt['returned'] or line.returned
+        receipt['total_usd'] += line.total_usd * sign
+        if not line.returned:
+            receipt['items'] += line.quantity
+        receipt['lines'].append({
+            'product_id': line.product_id, 'name': name, 'quantity': str(line.quantity.normalize()),
+            'total_usd': str((line.total_usd * sign).quantize(Decimal('0.01'))), 'returned': line.returned, 'match': matches,
+        })
+
+        person = people.setdefault(line.cashier.casefold(), {'cashier': line.cashier, 'receipts': set(), 'items': Decimal('0'), 'total_usd': Decimal('0'), 'returns_usd': Decimal('0')})
+        person['receipts'].add(key)
+        if line.returned:
+            person['returns_usd'] += line.total_usd
+        else:
+            person['items'] += line.quantity
+        person['total_usd'] += line.total_usd * sign
+
+        if not query or matches:
+            product = products.setdefault(line.product_id, {'product_id': line.product_id, 'name': name, 'quantity': Decimal('0'), 'total_usd': Decimal('0'), 'receipts': {}})
+            if line.returned:
+                product['quantity'] -= line.quantity
+            else:
+                product['quantity'] += line.quantity
+            product['total_usd'] += line.total_usd * sign
+            sold = product['receipts'].setdefault(key, {'invoice': line.invoice, 'date': line.sale_date.isoformat(), 'time': line.sale_time, 'cashier': line.cashier, 'quantity': Decimal('0'), 'returned': False})
+            sold['quantity'] += line.quantity if not line.returned else 0
+            sold['returned'] = sold['returned'] or line.returned
+
+    money = lambda value: str(value.quantize(Decimal('0.01')))
+    qty = lambda value: str(value.normalize()) if value else '0'
+    shown = [receipt for receipt in receipts.values() if receipt['match']]
+    result['truncated'] = len(shown) > PRODUCT_SALES_MAX_RECEIPTS
+    result['receipts'] = [
+        {**receipt, 'total_usd': money(receipt['total_usd']), 'items': qty(receipt['items'])}
+        for receipt in shown[:PRODUCT_SALES_MAX_RECEIPTS]
+    ]
+    result['people'] = sorted((
+        {'cashier': p['cashier'], 'receipts': len(p['receipts']), 'items': qty(p['items']), 'total_usd': money(p['total_usd']), 'returns_usd': money(p['returns_usd'])}
+        for p in people.values()
+    ), key=lambda p: -Decimal(p['total_usd']))
+    result['products'] = sorted((
+        {'product_id': p['product_id'], 'name': p['name'], 'quantity': qty(p['quantity']), 'total_usd': money(p['total_usd']),
+         'receipt_count': len(p['receipts']),
+         'receipts': [{**r, 'quantity': qty(r['quantity'])} for r in list(p['receipts'].values())[:300]]}
+        for p in products.values()
+    ), key=lambda p: (-Decimal(p['quantity']), p['name'].casefold()))[:500]
+    result['receipt_count'] = len(shown)
+    return JsonResponse(result)

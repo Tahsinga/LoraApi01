@@ -19,7 +19,7 @@ import logging
 from django.contrib import admin
 from django.contrib.auth import views as auth_views
 from django.urls import include, path
-from loraApi.views import bandwidth_usage, branch_settings_page, case_links_page, pos_users_page, sales_reports_page, branch_restore_page, cancellation_history, deleted_products_page, renamed_products_page, favicon, health_check, index, main_stock, movement_adjustments_page, product_movement_history, product_stock_matrix, stock_transfer_history_page, user_management
+from loraApi.views import product_sales_page, bandwidth_usage, branch_settings_page, case_links_page, pos_users_page, sales_reports_page, branch_restore_page, cancellation_history, deleted_products_page, renamed_products_page, favicon, health_check, index, main_stock, movement_adjustments_page, product_movement_history, product_stock_matrix, stock_transfer_history_page, user_management
 
 logger = logging.getLogger(__name__)
 
@@ -60,6 +60,7 @@ urlpatterns = [
     path('products/deleted/', deleted_products_page, name='deleted_products_page'),
     path('products/renamed/', renamed_products_page, name='renamed_products_page'),
     path('stock/restore/', branch_restore_page, name='branch_restore_page'),
+    path('sales/products/', product_sales_page, name='product_sales_page'),
     path('stock/movements/history/', product_movement_history, name='product_movement_history_page'),
     path('stock/movement-adjustments/', movement_adjustments_page, name='movement_adjustments_page'),
     path('bandwidth/', bandwidth_usage, name='bandwidth_usage_page'),

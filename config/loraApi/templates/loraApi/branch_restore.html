@@ -51,6 +51,13 @@
     .transfer-status { display:inline-block; padding:5px 8px; color:#176342; background:#dff2e7; font:700 10px Poppins,Arial,sans-serif; letter-spacing:.8px; text-transform:uppercase; white-space:nowrap; }
     .transfer-status.stale { color:#78570b; background:#fff1c7; }
     .transfer-status.old { color:#a53b2e; background:#f9dfda; }
+    .password-bar { display:flex; align-items:center; gap:14px; flex-wrap:wrap; margin:0 0 16px; padding:14px 16px; background:#f3f8f5; border:1px solid var(--line); border-left:4px solid var(--teal); }
+    .password-bar .search-label input { width:240px; }
+    .password-bar p { margin:0; color:#435153; font:12px/1.5 Poppins,Arial,sans-serif; flex:1; min-width:240px; }
+    .download-note { display:block; margin-top:5px; color:var(--muted); font:10px Poppins,Arial,sans-serif; text-align:right; }
+    .download-note.error { color:#a53b2e; }
+    button.download-button { border:0; cursor:pointer; }
+    button.download-button:disabled { opacity:.6; cursor:wait; }
     .download-button { display:inline-flex; align-items:center; gap:6px; padding:9px 12px; color:#fff; background:var(--coral); border-radius:2px; font:700 10px Poppins,Arial,sans-serif; letter-spacing:1px; text-decoration:none; text-transform:uppercase; white-space:nowrap; }
     .download-button:hover { color:#fff; background:#bd4e3e; }
     .download-button.secondary { background:var(--teal); }
@@ -81,7 +88,7 @@
 <div class="shell">
   <header>
     <div class="page-title"><p class="eyebrow">Lora operations</p><h1>Branch restore</h1></div>
-    <nav class="nav" aria-label="Main navigation"><a class="nav-link" href="/stock/">Main stock</a><a class="nav-link" href="/stock/product-matrix/">Branch stock matrix</a><a class="nav-link" href="/stock/movement-adjustments/">Movement adjustments</a><a class="nav-link" href="/stock/movements/history/">Product movements</a><a class="nav-link" href="/stock/restore/" aria-current="page">Branch restore</a><a class="nav-link" href="/products/deleted/">Deleted products</a><a class="nav-link" href="/products/renamed/">Renamed products</a><a class="nav-link" href="/sales/reports/">Sales reports</a><a class="nav-link" href="/">Sale control</a><a class="nav-link" href="/history/">Cancellation history</a>{% if user.is_superuser %}<a class="nav-link" href="/users/">User accounts</a>{% endif %}<form method="post" action="/logout/" class="logout-form">{% csrf_token %}<button type="submit" class="logout-button">Sign out</button></form></nav>
+    <nav class="nav" aria-label="Main navigation"><a class="nav-link" href="/stock/">Main stock</a><a class="nav-link" href="/stock/product-matrix/">Branch stock matrix</a><a class="nav-link" href="/stock/movement-adjustments/">Movement adjustments</a><a class="nav-link" href="/stock/movements/history/">Product movements</a><a class="nav-link" href="/stock/restore/" aria-current="page">Branch restore</a><a class="nav-link" href="/products/deleted/">Deleted products</a><a class="nav-link" href="/products/renamed/">Renamed products</a><a class="nav-link" href="/sales/reports/">Sales reports</a><a class="nav-link" href="/sales/products/">Products sold</a><a class="nav-link" href="/">Sale control</a><a class="nav-link" href="/history/">Cancellation history</a>{% if user.is_superuser %}<a class="nav-link" href="/users/">User accounts</a>{% endif %}<form method="post" action="/logout/" class="logout-form">{% csrf_token %}<button type="submit" class="logout-button">Sign out</button></form></nav>
   </header>
   <main>
     <p class="intro">If a branch PC loses its data, its products and stock are not lost: every branch sync keeps a copy in the cloud. Download a restore script for the branch and run it on the new Quantum POS database to put the products, prices and stock balances back.</p>
@@ -95,6 +102,10 @@
             <button id="refresh" class="refresh-stock-button" type="button">Refresh</button>
           </div>
         </div>
+        <div class="password-bar">
+          <label class="search-label">Password for restored POS users<input id="user-password" type="password" minlength="4" maxlength="50" autocomplete="new-password" placeholder="At least 4 characters"></label>
+          <p>The script also puts back the branch's POS users with their Admin / Supervisor roles and screens. Lora never keeps POS passwords, so users the script adds log in with this password. Change it per user later on <a href="/pos-users/">POS users</a> &rsaquo; Password.</p>
+        </div>
         <div class="stock-table-wrap" id="branches"><p class="empty">Loading branches...</p></div>
       </div>
 
@@ -104,7 +115,7 @@
         <ol class="steps">
           <li>Install Quantum POS and create its database as normal. <strong>Don't start the Lora branch sync (POSViewer) yet.</strong></li>
           <li>Click <strong>Download restore script</strong> for that branch above and copy the <code>.sql</code> file to the branch PC.</li>
-          <li>Open it in <strong>SQL Server Management Studio</strong>, select the branch's Quantum database at the top, and press <strong>Execute</strong>. It restores the products and stock straight away; the <strong>Result</strong> column says <strong>RESTORED</strong>. (To only preview first, change <code>@Apply = 1</code> to <code>@Apply = 0</code> near the top.)</li>
+          <li>Open it in <strong>SQL Server Management Studio</strong>, select the branch's Quantum database at the top, and press <strong>Execute</strong>. It restores the products, stock and POS users straight away; the <strong>Result</strong> column says <strong>RESTORED</strong>. (To only preview first, change <code>@Apply = 1</code> to <code>@Apply = 0</code> near the top.)</li>
           <li>Start POSViewer with the same branch name. Stock transfers still queued on the website are applied by the sync as usual.</li>
         </ol>
         <div class="callout warn">The backup is the stock as of the branch's <strong>last sync</strong> (shown in the table). Sales made after that and never synced cannot be recovered. Running the script again is safe: stock is set to the backed-up value, never added on top.</div>
@@ -148,16 +159,16 @@
       branchesElement.innerHTML = `<p class="empty">${query ? 'No branch matches your search.' : 'No branch has synced its stock yet.'}</p>`;
       return;
     }
-    branchesElement.innerHTML = `<table class="stock-table"><thead><tr><th>Branch</th><th>Products</th><th>Units in stock</th><th>Last sync</th><th>Backup age</th><th></th></tr></thead><tbody>${rows.map(branch => {
+    branchesElement.innerHTML = `<table class="stock-table"><thead><tr><th>Branch</th><th>Products</th><th>Units in stock</th><th>POS users</th><th>Last sync</th><th>Backup age</th><th></th></tr></thead><tbody>${rows.map(branch => {
       const lastSync = branch.last_seen || branch.last_stock_update;
-      const url = `/api/stock/restore/script/?branch=${encodeURIComponent(branch.branch)}`;
       return `<tr>
         <td class="branch-name">${escapeHtml(branch.branch)}</td>
         <td class="num">${formatNumber(branch.products)}</td>
         <td class="num">${formatNumber(branch.units)}</td>
+        <td class="num">${formatNumber(branch.users)}</td>
         <td>${escapeHtml(formatDate(lastSync))}<div class="muted">stock last changed ${escapeHtml(formatDate(branch.last_stock_update))}</div></td>
         <td>${syncBadge(lastSync)}</td>
-        <td><a class="download-button" href="${escapeHtml(url)}" download>Download restore script</a></td>
+        <td><button class="download-button" type="button" data-branch="${escapeHtml(branch.branch)}" data-users="${Number(branch.users || 0)}">Download restore script</button><span class="download-note" role="status"></span></td>
       </tr>`;
     }).join('')}</tbody></table>`;
   }
@@ -177,6 +188,45 @@
       statusElement.textContent = error.message;
     }
   }
+
+  const csrfToken = document.querySelector('[name=csrfmiddlewaretoken]').value;
+  branchesElement.addEventListener('click', async event => {
+    const button = event.target.closest('button[data-branch]');
+    if (!button) return;
+    const note = button.nextElementSibling;
+    const password = document.querySelector('#user-password').value;
+    note.className = 'download-note';
+    if (Number(button.dataset.users) > 0 && password.length < 4) {
+      note.className = 'download-note error';
+      note.textContent = 'Enter the password for restored POS users first (top of the table).';
+      document.querySelector('#user-password').focus();
+      return;
+    }
+    button.disabled = true;
+    note.textContent = 'Making the script...';
+    try {
+      const body = new URLSearchParams({ branch: button.dataset.branch, user_password: password });
+      const response = await fetch('/api/stock/restore/script/', { method:'POST', body, headers:{ 'X-CSRFToken': csrfToken }, cache:'no-store' });
+      if (!response.ok) {
+        const data = await response.json().catch(() => ({}));
+        throw new Error(data.message || 'The script could not be made.');
+      }
+      const name = (/filename="([^"]+)"/.exec(response.headers.get('Content-Disposition') || '') || [])[1] || 'restore.sql';
+      const link = document.createElement('a');
+      link.href = URL.createObjectURL(await response.blob());
+      link.download = name;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(link.href), 10000);
+      note.textContent = `Downloaded ${name}`;
+    } catch (error) {
+      note.className = 'download-note error';
+      note.textContent = error.message;
+    } finally {
+      button.disabled = false;
+    }
+  });
 
   searchInput.addEventListener('input', render);
   document.querySelector('#refresh').addEventListener('click', load);

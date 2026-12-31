@@ -504,6 +504,27 @@ class BranchSalesDay(models.Model):
 		]
 
 
+class BranchSaleLine(models.Model):
+	"""One product line of one receipt, as the branch POS sold it. Replaced day by day like BranchSalesDay."""
+	branch = models.CharField(max_length=255)
+	sale_date = models.DateField()
+	invoice = models.CharField(max_length=100)
+	cashier = models.CharField(max_length=150, blank=True, default='')
+	sale_time = models.CharField(max_length=20, blank=True, default='')
+	product_id = models.IntegerField()
+	product_name = models.CharField(max_length=255, blank=True, default='')
+	quantity = models.DecimalField(max_digits=18, decimal_places=3, default=0)
+	total_usd = models.DecimalField(max_digits=24, decimal_places=6, default=0)
+	returned = models.BooleanField(default=False)
+
+	class Meta:
+		ordering = ['-sale_date', 'branch', 'invoice', 'id']
+		indexes = [
+			models.Index(fields=['branch', 'sale_date'], name='sale_line_branch_day_idx'),
+			models.Index(fields=['branch', 'product_id'], name='sale_line_branch_prod_idx'),
+		]
+
+
 class SalesReportPrint(models.Model):
 	"""A sales report run on the website and sent to one branch's receipt printer."""
 	STATUS_CHOICES = [('pending', 'Pending'), ('sent', 'Sent to printer'), ('printed', 'Printed'), ('failed', 'Failed'), ('cancelled', 'Cancelled')]

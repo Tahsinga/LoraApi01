@@ -49,6 +49,7 @@ DECLARE @Header nvarchar(max) = N'/* ===========================================
    3. Open this file in SQL Server Management Studio, connected to the
       branch Quantum database (pick it in the database list at the top).
    4. Press Execute once. It RESTORES straight away and shows the totals.
+      Website scripts also put back the POS users and their screens.
       (To only preview first, change @Apply = 1 to @Apply = 0 below.)
    5. Start POSViewer. Stock transfers still queued on the website are
       applied by the sync as usual.
@@ -80,6 +81,8 @@ BEGIN
 END
 
 IF OBJECT_ID(N''tempdb..#RestoreProducts'') IS NOT NULL DROP TABLE #RestoreProducts;
+IF OBJECT_ID(N''tempdb..#RestoreUsers'') IS NOT NULL DROP TABLE #RestoreUsers;
+IF OBJECT_ID(N''tempdb..#RestorePasswords'') IS NOT NULL DROP TABLE #RestorePasswords;
 CREATE TABLE #RestoreProducts (
     ProductID int NOT NULL PRIMARY KEY,
     ProductDesc nvarchar(250) NOT NULL,
@@ -138,7 +141,9 @@ DEALLOCATE products;
 PRINT N'BEGIN TRANSACTION;';
 PRINT '';
 PRINT N'DECLARE @ProductsUpdated int = 0, @ProductsAdded int = 0, @StockRowsSet int = 0, @StockRowsAdded int = 0,';
-PRINT N'    @ProductsMoved int = 0, @StockRowsMoved int = 0, @Locked int;';
+PRINT N'    @ProductsMoved int = 0, @StockRowsMoved int = 0, @Locked int,';
+PRINT N'    @UsersInBackup int = 0, @UsersAdded int = 0, @UsersUpdated int = 0, @UserPagesAdded int = 0,';
+PRINT N'    @UserPassword varchar(max) = NULL, @UsersNote nvarchar(400) = N''no users in this script'';';
 PRINT '';
 PRINT N'-- 0) Lock the product and stock tables until the restore finishes, so the branch sync';
 PRINT N'--    (POSViewer) cannot add the same products halfway through.';
@@ -228,7 +233,54 @@ PRINT N'    SELECT 1 FROM dbo.ProductStockBalances AS s';
 PRINT N'    WHERE s.ProductID = r.ProductID AND s.coid = @CompanyId AND s.branch = @Branch);';
 PRINT N'SET @StockRowsAdded = @@ROWCOUNT;';
 PRINT '';
-PRINT N'-- 4) Result.';
+PRINT N'-- 4) POS users (website scripts only; the Main computer has no copy of them).';
+PRINT N'--    New users get the password chosen on the website. Users already in this';
+PRINT N'--    database keep their password; their roles and active state are brought back.';
+PRINT N'IF OBJECT_ID(N''tempdb..#RestoreUsers'') IS NOT NULL AND OBJECT_ID(N''dbo.Users'', N''U'') IS NOT NULL';
+PRINT N'BEGIN';
+PRINT N'    SELECT @UsersInBackup = COUNT(*) FROM #RestoreUsers;';
+PRINT N'    SELECT @UserPassword = Pwd FROM #RestorePasswords WHERE CompanyId = @CompanyId;';
+PRINT '';
+PRINT N'    UPDATE u';
+PRINT N'    SET u.IsAdmin = r.IsAdmin, u.IsSup = r.IsSup, u.IsActive = r.IsActive,';
+PRINT N'        u.RealName = CASE WHEN r.RealName = '''' THEN u.RealName ELSE r.RealName END';
+PRINT N'    FROM dbo.Users AS u';
+PRINT N'    JOIN #RestoreUsers AS r ON r.Username = u.Username;';
+PRINT N'    SET @UsersUpdated = @@ROWCOUNT;';
+PRINT '';
+PRINT N'    INSERT INTO dbo.Users (Username, [Password], IsAdmin, coid, IsSup, Branch, IsAllBranches,';
+PRINT N'        IsActive, RealName, DateCreated, CreatedBy)';
+PRINT N'    SELECT r.Username, ISNULL(@UserPassword, ''''), r.IsAdmin, @CompanyId, r.IsSup, r.UserBranch, r.IsAllBranches,';
+PRINT N'        r.IsActive, r.RealName, CONVERT(int, CONVERT(varchar(8), GETDATE(), 112)), ''LoraRestore''';
+PRINT N'    FROM #RestoreUsers AS r';
+PRINT N'    WHERE NOT EXISTS (SELECT 1 FROM dbo.Users AS u WHERE u.Username = r.Username);';
+PRINT N'    SET @UsersAdded = @@ROWCOUNT;';
+PRINT '';
+PRINT N'    -- Cashiers and supervisors need their screens (Enter Sales ...). Admins see everything.';
+PRINT N'    IF OBJECT_ID(N''dbo.AC_AllowedPages'', N''U'') IS NOT NULL AND OBJECT_ID(N''dbo.AC_Roles'', N''U'') IS NOT NULL';
+PRINT N'    BEGIN';
+PRINT N'        INSERT INTO dbo.AC_AllowedPages (coid, username, AllowedPage)';
+PRINT N'        SELECT DISTINCT @CompanyId, r.Username, pages.AllowedPages';
+PRINT N'        FROM #RestoreUsers AS r';
+PRINT N'        JOIN dbo.AC_Roles AS pages';
+PRINT N'          ON pages.RoleName = CASE WHEN r.IsSup = 1 THEN ''SUPERVISOR WITH SALES'' ELSE ''SALES ONLY'' END';
+PRINT N'         AND pages.coid = @CompanyId';
+PRINT N'        WHERE r.IsAdmin = 0';
+PRINT N'          AND pages.AllowedPages <> ''Log Out''';
+PRINT N'          AND EXISTS (SELECT 1 FROM dbo.Users AS u WHERE u.Username = r.Username)';
+PRINT N'          AND NOT EXISTS (SELECT 1 FROM dbo.AC_AllowedPages AS a WHERE a.username = r.Username);';
+PRINT N'        SET @UserPagesAdded = @@ROWCOUNT;';
+PRINT N'    END';
+PRINT '';
+PRINT N'    SET @UsersNote = CASE';
+PRINT N'        WHEN @UserPassword IS NULL AND @UsersAdded > 0';
+PRINT N'            THEN N''Users added WITHOUT a password (this database uses company '' + CAST(@CompanyId AS nvarchar(12))';
+PRINT N'                 + N''). Start POSViewer, then set each password on Lora > POS users > Password.''';
+PRINT N'        WHEN @UsersAdded > 0 THEN N''New users log in with the password chosen on the website. Change it on Lora > POS users > Password.''';
+PRINT N'        ELSE N''All users were already here and kept their passwords.'' END;';
+PRINT N'END';
+PRINT '';
+PRINT N'-- 5) Result.';
 PRINT N'SELECT @Branch AS Branch,';
 PRINT N'    @CompanyId AS CompanyId,';
 PRINT N'    CASE WHEN EXISTS (SELECT 1 FROM dbo.Branches WHERE Branch = @Branch) THEN N''yes''';
@@ -247,6 +299,11 @@ PRINT N'          AND s.ProductID IN (SELECT ProductID FROM #RestoreProducts)) A
 PRINT N'    (SELECT COUNT(*) FROM dbo.Products AS p';
 PRINT N'        WHERE p.coid = @CompanyId AND p.IsActive = 1';
 PRINT N'          AND p.ProductID IN (SELECT ProductID FROM #RestoreProducts)) AS ProductsQuantumShows,';
+PRINT N'    @UsersInBackup AS UsersInBackup,';
+PRINT N'    @UsersAdded AS UsersAdded,';
+PRINT N'    @UsersUpdated AS UsersUpdated,';
+PRINT N'    @UserPagesAdded AS UserScreensAdded,';
+PRINT N'    @UsersNote AS Users,';
 PRINT N'    CASE WHEN @Apply = 1 THEN N''RESTORED - start the branch sync (POSViewer) again.''';
 PRINT N'         ELSE N''DRY RUN - nothing was saved. Set @Apply = 1 and run again to restore.'' END AS Result;';
 PRINT '';
@@ -255,3 +312,5 @@ PRINT '';
 PRINT N'-- (a dry run''s ROLLBACK already removed #NewProducts)';
 PRINT N'IF OBJECT_ID(N''tempdb..#NewProducts'') IS NOT NULL DROP TABLE #NewProducts;';
 PRINT N'IF OBJECT_ID(N''tempdb..#RestoreProducts'') IS NOT NULL DROP TABLE #RestoreProducts;';
+PRINT N'IF OBJECT_ID(N''tempdb..#RestoreUsers'') IS NOT NULL DROP TABLE #RestoreUsers;';
+PRINT N'IF OBJECT_ID(N''tempdb..#RestorePasswords'') IS NOT NULL DROP TABLE #RestorePasswords;';
