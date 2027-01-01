@@ -6570,7 +6570,10 @@ def branch_pos_user_commands(request):
     if denied:
         return denied
     expire_pos_commands()
-    queue_midnight_shift_closes(branch)
+    # Shifts are no longer closed at midnight: drop any midnight close still waiting.
+    PosUserCommand.objects.filter(
+        branch__iexact=branch, status='pending', action='close_shift', created_by=MIDNIGHT_SHIFT_CLOSER,
+    ).update(status='cancelled', error='Midnight close turned off.', completed_at=timezone.now())
     commands = []
     for command in PosUserCommand.objects.filter(branch__iexact=branch, status='pending').order_by('created_at')[:50]:
         try:

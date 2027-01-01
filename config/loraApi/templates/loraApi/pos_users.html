@@ -169,7 +169,6 @@
     </div>
 
     <section id="tab-users" class="panel">
-      <p class="midnight-note"><strong>Shifts close at midnight at every branch</strong> — Lora closes each open shift when its day ends, so the user starts a new shift next morning. <span class="pill admin">Admin</span> users are not affected: their shifts stay open until they close them.</p>
 
       <div id="editor" class="editor" hidden>
         <div class="ed-head">
@@ -218,11 +217,9 @@
 
     <section id="tab-shifts" class="panel" hidden>
       <p class="sub">Shifts from the last 7 days, as each branch's POS reports them. Close a shift a cashier left open, or reopen one closed by mistake.</p>
-      <p class="midnight-note"><strong>Every branch: shifts close at midnight</strong> — Lora closes each open shift when its day ends. <span class="pill admin">Admin</span> shifts are not affected and stay open.</p>
       <div class="toolbar">
         <div><label class="field" for="shift-branch">Branch</label><select id="shift-branch"><option value="">All branches</option></select></div>
         <div><label class="field" for="shift-date">Date</label><input id="shift-date" type="date"></div>
-        <label class="check"><input id="shift-open-only" type="checkbox" checked> Open shifts only</label>
         <span id="shifts-status" class="status" role="status"></span>
       </div>
       <div id="shifts-table" class="table-wrap"><p class="empty">Loading...</p></div>
@@ -337,7 +334,7 @@
     return `<span class="here ${isToday ? 'out' : 'past'}" title="Shift ${escapeHtml(shift.shift_name)} of ${formatDate(shift.shift_date)}${shift.closed_at_midnight ? ', closed at midnight by Lora' : ''}">${where} · until ${formatTime(shift.end_time)}${shift.closed_at_midnight ? ' · midnight close' : ''}</small></span>`;
   }
   function keepOpenMark(shift) {
-    return shift && shift.is_admin ? '<span class="keep-open" title="Admin: this shift is not closed at midnight">Admin · stays open at midnight</span>' : '';
+    return '';
   }
 
   function renderUsers() {
@@ -586,8 +583,7 @@
   function renderShifts() {
     const branch = $('#shift-branch').value;
     const date = $('#shift-date').value ? Number($('#shift-date').value.replaceAll('-', '')) : null;
-    const openOnly = $('#shift-open-only').checked;
-    const rows = shifts.filter(shift => (!branch || shift.branch === branch) && (!date || shift.shift_date === date) && (!openOnly || !shift.is_closed));
+    const rows = shifts.filter(shift => (!branch || shift.branch === branch) && (!date || shift.shift_date === date));
     const openCount = shifts.filter(shift => !shift.is_closed).length;
     $('#shifts-status').textContent = `${openCount} open shift(s) across all branches.`;
     if (!rows.length) {
@@ -609,7 +605,7 @@
         <td>${formatDate(shift.shift_date)}</td>
         <td>${formatTime(shift.start_time)}</td>
         <td>${shift.is_closed ? formatTime(shift.end_time) : '—'}</td>
-        <td><span class="pill ${shift.is_closed ? 'closed' : 'open'}">${shift.is_closed ? 'Closed' : 'Open'}</span>${shift.closed_at_midnight ? '<span class="by-midnight" title="Closed at midnight by Lora">at midnight</span>' : ''}${shift.is_admin ? '<span class="keep-open" title="Admin: this shift is not closed at midnight">Admin · stays open</span>' : ''}</td>
+        <td><span class="pill ${shift.is_closed ? 'closed' : 'open'}">${shift.is_closed ? 'Closed' : 'Open'}</span>${shift.closed_at_midnight ? '<span class="by-midnight" title="Closed at midnight by Lora">at midnight</span>' : ''}</td>
         <td>${action}</td>
       </tr>`;
     }).join('')}</tbody></table>`;
@@ -631,7 +627,7 @@
     }
   });
   (function () { const now = new Date(); $('#shift-date').value = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`; })();
-  ['#shift-branch', '#shift-date', '#shift-open-only'].forEach(selector => $(selector).addEventListener('change', renderShifts));
+  ['#shift-branch', '#shift-date'].forEach(selector => $(selector).addEventListener('change', renderShifts));
 
   // ---------- Change log ----------
   function renderLog() {

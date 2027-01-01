@@ -4595,32 +4595,28 @@ class PosUserManagementTests(TestCase):
 		])
 		return old
 
-	def test_shifts_of_an_earlier_day_are_closed_automatically_except_admins(self):
-		old = self.midnight_setup()
-		closes = [(c['username'], c['shift_name'], c['shift_date']) for c in self.branch_commands('BranchA') if c['action'] == 'close_shift']
-		self.assertEqual(closes, [('mary', 'Day', old)])
-		self.assertEqual(self.PosUserCommand.objects.get(action='close_shift').created_by, 'Lora (midnight close)')
+	def test_shifts_are_not_closed_at_midnight(self):
+		self.midnight_setup()
+		self.assertFalse([c for c in self.branch_commands('BranchA') if c['action'] == 'close_shift'])
+		self.assertFalse(self.PosUserCommand.objects.filter(action='close_shift').exists())
 
-	def test_shift_list_marks_admin_shifts_and_midnight_closes(self):
+	def test_a_waiting_midnight_close_is_dropped(self):
+		self.midnight_setup()
+		self.PosUserCommand.objects.create(
+			command_id='old-midnight', branch='BranchA', action='close_shift', username='mary',
+			payload='{}', status='pending', created_by='Lora (midnight close)',
+		)
+		self.assertFalse([c for c in self.branch_commands('BranchA') if c['action'] == 'close_shift'])
+		self.assertEqual(self.PosUserCommand.objects.get(command_id='old-midnight').status, 'cancelled')
+
+	def test_closed_and_open_shifts_are_all_listed(self):
 		old = self.midnight_setup()
-		command = [c for c in self.branch_commands('BranchA') if c['action'] == 'close_shift'][0]
-		self.client.post('/api/pos-users/branch/complete/', data=json.dumps({'branch': 'BranchA', 'id': command['id'], 'success': True}), content_type='application/json', HTTP_X_LORA_BRANCH_KEY=self.keys['BranchA'])
 		self.report('BranchA', [{'username': 'mary', 'is_active': True}, {'username': 'boss', 'is_active': True, 'is_admin': True}], [
-			{'username': 'mary', 'shift_name': 'Day', 'shift_date': old, 'start_time': 800, 'end_time': 1, 'is_closed': True},
+			{'username': 'mary', 'shift_name': 'Day', 'shift_date': old, 'start_time': 800, 'end_time': 1700, 'is_closed': True},
 			{'username': 'boss', 'shift_name': 'Day', 'shift_date': old, 'start_time': 800, 'end_time': 0, 'is_closed': False},
 		])
-		shifts = {s['username']: s for s in self.client.get('/api/pos-users/').json()['shifts']}
-		self.assertEqual((shifts['mary']['closed_at_midnight'], shifts['mary']['is_admin']), (True, False))
-		self.assertEqual((shifts['boss']['closed_at_midnight'], shifts['boss']['is_admin'], shifts['boss']['is_closed']), (False, True, False))
-
-	def test_midnight_close_is_queued_once(self):
-		self.midnight_setup()
-		self.branch_commands('BranchA')
-		command = self.PosUserCommand.objects.get(action='close_shift')
-		command.status = 'done'
-		command.save()
-		self.branch_commands('BranchA')
-		self.assertEqual(self.PosUserCommand.objects.filter(action='close_shift').count(), 1)
+		shifts = {s['username']: s['is_closed'] for s in self.client.get('/api/pos-users/').json()['shifts']}
+		self.assertEqual(shifts, {'mary': True, 'boss': False})
 
 	def test_page_is_admin_only(self):
 		self.assertEqual(self.client.get('/pos-users/').status_code, 200)
