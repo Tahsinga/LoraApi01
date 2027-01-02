@@ -33,6 +33,10 @@ public sealed class BranchSyncDashboardForm : Form
     private bool _caseColumnsMissingLogged;
     private DateTimeOffset? _posUsersReportedAt;
     private DateTimeOffset? _fiscalReceiptsSentAt;
+    private readonly System.Windows.Forms.Timer _mirrorTimer = new() { Interval = 60000 };
+    private BranchMirrorUploader? _mirror;
+    private bool _mirrorBusy;
+    private string _mirrorProblem = string.Empty;
     private const int SalesDaysStartupDays = 31;
     private const int SalesDaysHourlyDays = 7;
     // What Lora already has per day, so only days that changed are sent.
@@ -114,7 +118,7 @@ public sealed class BranchSyncDashboardForm : Form
         Controls.Add(_syncNowButton);
         Controls.Add(_backButton);
 
-        FormClosing += (_, _) => _autoPollTimer.Stop();
+        FormClosing += (_, _) => { _autoPollTimer.Stop(); _mirrorTimer.Stop(); };
 
         Resize += (_, _) =>
         {
@@ -129,6 +133,9 @@ public sealed class BranchSyncDashboardForm : Form
         _autoPollTimer.Tick += async (_, _) => await SyncNowAsync();
         _autoPollTimer.Start();
         _ = SyncNowAsync();
+
+        _mirrorTimer.Tick += async (_, _) => await SendMirrorAsync();
+        _mirrorTimer.Start();
     }
 
     private async Task RefreshBranchCompanyIdAsync(string branchName)
@@ -424,6 +431,44 @@ public sealed class BranchSyncDashboardForm : Form
         finally
         {
             _syncGate.Release();
+        }
+    }
+
+    // Receipts, payments, shifts and stock for the Main PC. On its own timer, so a large first
+    // upload never holds up stock transfers or cancellations.
+    private async Task SendMirrorAsync()
+    {
+        var branchName = _settings.BranchName?.Trim() ?? string.Empty;
+        if (_mirrorBusy || branchName.Length == 0 || string.IsNullOrWhiteSpace(_settings.BranchKey))
+        {
+            return;
+        }
+        _mirrorBusy = true;
+        try
+        {
+            using var client = new HttpClient { Timeout = TimeSpan.FromMinutes(3) };
+            client.DefaultRequestHeaders.Add("X-Lora-Branch-Key", _settings.BranchKey.Trim());
+            _mirror ??= new BranchMirrorUploader(_settings.BuildConnectionString());
+            var mirror = _mirror;
+            var message = await Task.Run(() => mirror.RunAsync(client, _settings.GetApiBaseUrl(), branchName));
+            if (message is not null)
+            {
+                AddSyncLog($"[{DateTime.Now:HH:mm:ss}] [MAIN] {message}");
+            }
+            _mirrorProblem = string.Empty;
+        }
+        catch (Exception ex)
+        {
+            // Say each problem once, not every minute.
+            if (ex.Message != _mirrorProblem)
+            {
+                _mirrorProblem = ex.Message;
+                AddSyncLog($"[{DateTime.Now:HH:mm:ss}] WARNING: [MAIN] Receipts not sent to the Main PC, trying again: {ex.Message}");
+            }
+        }
+        finally
+        {
+            _mirrorBusy = false;
         }
     }
 

@@ -5271,3 +5271,96 @@ class FiscalReportTests(TestCase):
 		self.client.force_login(get_user_model().objects.create_user(username='clerk3', password='ClerkPass4182!'))
 		for url in ['/tax-reports/', '/api/fiscal/report/', '/api/fiscal/report/receipts/', '/api/fiscal/report/csv/', '/api/fiscal/report/pdf/']:
 			self.assertEqual(self.client.get(url).status_code, 302)
+
+
+class BranchMirrorTests(TestCase):
+    """Branch POS tables travel to the Main PC in fingerprinted blocks."""
+    EMPTY = {
+        'Products': {}, 'ProductStockBalances': {}, 'Movement': {}, 'PaymentMethodsActual': {},
+        'InvoiceNumbersSales': {}, 'CreditNoteNumbers': {}, 'ShiftDetail': {}, 'Branches': {},
+    }
+
+    def setUp(self):
+        from loraApi.models import BranchApiKey
+        from loraApi.views import hash_branch_key
+        for branch in ('WEST', 'SISK', 'MAIN'):
+            BranchApiKey.objects.create(branch=branch, key_hash=hash_branch_key(f'{branch}-key'), created_by='t')
+
+    def post(self, path, body, key):
+        return self.client.post(path, data=json.dumps(body), content_type='application/json', headers={'X-Lora-Branch-Key': key})
+
+    def chunk(self, table, bucket, rows):
+        import base64, gzip, hashlib
+        content = json.dumps({'columns': ['EntryNo', 'Quantity'], 'rows': rows}).encode()
+        return {
+            'table': table, 'bucket': bucket, 'hash': hashlib.sha256(content).hexdigest(),
+            'data': base64.b64encode(gzip.compress(content)).decode(),
+        }
+
+    def manifest(self, chunks, full=True, branch='WEST', key=None):
+        tables = {name: {} for name in self.EMPTY} if full else {}
+        for item in chunks:
+            tables.setdefault(item['table'], {})[str(item['bucket'])] = item['hash']
+        return self.post('/api/mirror/branch/', {'branch': branch, 'tables': tables, 'full': full}, key or f'{branch}-key')
+
+    def upload(self, chunks, branch='WEST', key=None):
+        return self.post('/api/mirror/branch/chunks/', {'branch': branch, 'chunks': chunks}, key or f'{branch}-key')
+
+    def main(self, branch=''):
+        return self.client.get(f'/api/mirror/main/?branch={branch}', headers={'X-Lora-Branch-Key': 'MAIN-key'}).json()
+
+    def test_only_changed_blocks_travel_and_main_gets_exact_data(self):
+        first, second = self.chunk('Movement', 0, [['1', '2.5']]), self.chunk('Movement', 1, [['501', None]])
+        self.assertEqual(len(self.manifest([first, second]).json()['needed']), 2)
+        self.assertFalse(self.main()['branches'][0]['complete'])
+        self.assertEqual(self.upload([first, second]).json()['saved'], 2)
+        self.assertEqual(self.manifest([first, second]).json()['needed'], [])
+        self.assertTrue(self.main()['branches'][0]['complete'])
+        version = self.main()['branches'][0]['version']
+
+        changed = self.chunk('Movement', 1, [['501', '9']])
+        self.assertEqual(self.manifest([changed], full=False).json()['needed'], [{'table': 'Movement', 'bucket': 1}])
+        self.upload([changed])
+        self.assertGreater(self.main()['branches'][0]['version'], version)
+        self.assertEqual({item['hash'] for item in self.main('west')['chunks']}, {first['hash'], changed['hash']})
+        got = self.post('/api/mirror/main/chunks/', {'branch': 'WEST', 'chunks': [{'table': 'Movement', 'bucket': 1}]}, 'MAIN-key').json()['chunks']
+        self.assertEqual([(item['hash'], item['data']) for item in got], [(changed['hash'], changed['data'])])
+
+        # A block the branch no longer has goes away with the next full list, not with a partial one.
+        self.manifest([first], full=False)
+        self.assertEqual(len(self.main('WEST')['chunks']), 2)
+        self.manifest([first])
+        self.assertEqual(len(self.main('WEST')['chunks']), 1)
+
+    def test_keys_are_needed(self):
+        item = self.chunk('Movement', 0, [['1', '2']])
+        self.assertEqual(self.manifest([item], key='SISK-key').status_code, 403)
+        self.assertEqual(self.upload([item], key='MAIN-key').status_code, 403)
+        self.upload([item])
+        for key in ('', 'WEST-key'):
+            self.assertEqual(self.client.get('/api/mirror/main/', headers={'X-Lora-Branch-Key': key}).status_code, 403)
+            self.assertEqual(self.post('/api/mirror/main/chunks/', {'branch': 'WEST', 'chunks': []}, key).status_code, 403)
+
+    def test_damaged_blocks_are_refused(self):
+        item = self.chunk('Movement', 0, [['1', '2']])
+        for broken in ({**item, 'hash': '0' * 64}, {**item, 'data': item['data'][:-8]}, {**item, 'table': 'Users'}, {'table': 'Movement'}):
+            self.assertEqual(self.upload([broken]).status_code, 400)
+        uneven = self.chunk('Movement', 0, [['1']])
+        self.assertEqual(self.upload([uneven]).status_code, 400)
+        self.assertEqual(self.main()['branches'], [])
+
+    def test_wrong_database_cannot_wipe_the_history(self):
+        chunks = [self.chunk('Movement', number, [[str(number), '1']]) for number in range(12)]
+        self.manifest(chunks)
+        self.upload(chunks)
+        self.assertEqual(self.manifest(chunks[:3]).status_code, 409)
+        self.assertEqual(len(self.main('WEST')['chunks']), 12)
+        self.assertEqual(self.manifest(chunks[:10]).status_code, 200)
+        self.assertEqual(len(self.main('WEST')['chunks']), 10)
+
+    def test_main_is_told_which_branches_keep_their_own_products(self):
+        BranchVisibility.objects.create(branch='SISK', share_products=False)
+        for branch in ('WEST', 'SISK'):
+            self.manifest([], branch=branch)
+        self.assertEqual({item['branch']: item['own_products'] for item in self.main()['branches']}, {'WEST': False, 'SISK': True})
+

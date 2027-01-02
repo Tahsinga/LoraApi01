@@ -631,3 +631,32 @@ class FiscalReceipt(models.Model):
 		indexes = [
 			models.Index(fields=['receipt_date'], name='fiscalreceipt_date_idx'),
 		]
+
+
+class BranchMirror(models.Model):
+	"""One branch's exact copy of its POS tables, on its way to the Main PC (see branch_mirror.py)."""
+	branch = models.CharField(max_length=255, unique=True)
+	# Goes up with every change, so the Main PC only looks at branches that changed.
+	version = models.BigIntegerField(default=0)
+	complete = models.BooleanField(default=False)
+	last_full_at = models.DateTimeField(null=True, blank=True)
+	last_seen_at = models.DateTimeField(null=True, blank=True)
+
+	def __str__(self):
+		return self.branch
+
+
+class BranchMirrorChunk(models.Model):
+	"""A block of rows from one POS table, gzipped JSON, with the SHA-256 of its contents."""
+	mirror = models.ForeignKey(BranchMirror, on_delete=models.CASCADE, related_name='chunks')
+	table_name = models.CharField(max_length=60)
+	bucket = models.IntegerField()
+	content_hash = models.CharField(max_length=64)
+	row_count = models.PositiveIntegerField(default=0)
+	data = models.BinaryField()
+	updated_at = models.DateTimeField()
+
+	class Meta:
+		constraints = [
+			models.UniqueConstraint(fields=['mirror', 'table_name', 'bucket'], name='unique_branch_mirror_chunk'),
+		]

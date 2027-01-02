@@ -26,3 +26,6 @@ config/loraApi/runtime_state.json
 
 # POSViewer installers uploaded for branch updates
 posviewer-updates/
+
+# The till database layout comes from the POS supplier; never publish it
+LoraMain/layout/

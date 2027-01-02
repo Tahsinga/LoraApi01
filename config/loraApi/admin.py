@@ -4,7 +4,7 @@ from django.contrib.admin.actions import delete_selected
 from django.core.exceptions import PermissionDenied
 from django.db.models import Q
 
-from .models import FiscalDevice, StockTransfer
+from .models import BranchMirror, FiscalDevice, StockTransfer
 
 
 @admin.register(StockTransfer)
@@ -137,6 +137,16 @@ class FiscalDeviceAdmin(admin.ModelAdmin):
 		'device_id', 'sync_token', 'taxpayer_name', 'taxpayer_tin', 'vat_number',
 		'serial_no', 'device_branch_name', 'last_upload_at',
 	)
+
+	def has_add_permission(self, request):
+		return False
+
+
+@admin.register(BranchMirror)
+class BranchMirrorAdmin(admin.ModelAdmin):
+	"""Deleting a branch here makes its POSViewer send everything again."""
+	list_display = ('branch', 'complete', 'version', 'last_full_at', 'last_seen_at')
+	readonly_fields = list_display
 
 	def has_add_permission(self, request):
 		return False

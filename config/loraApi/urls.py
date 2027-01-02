@@ -1,4 +1,5 @@
 from django.urls import path
+from .branch_mirror import branch_mirror_manifest, branch_mirror_upload, main_mirror_download, main_mirror_overview
 from .fiscal_reports import tax_report_api, tax_report_csv, tax_report_pdf, tax_report_receipts, upload_fiscal_receipts
 from .views import (
     product_sales_api, posviewer_updates_api, posviewer_upload_api, branch_posviewer_update, branch_posviewer_download,
@@ -100,4 +101,8 @@ urlpatterns = [
     path('pos-users/branch/', branch_pos_user_commands, name='branch_pos_user_commands'),
     path('pos-users/branch/complete/', complete_branch_pos_user_command, name='complete_branch_pos_user_command'),
     path('pos-users/branch/report/', report_branch_pos_users, name='report_branch_pos_users'),
+    path('mirror/branch/', branch_mirror_manifest, name='branch_mirror_manifest'),
+    path('mirror/branch/chunks/', branch_mirror_upload, name='branch_mirror_upload'),
+    path('mirror/main/', main_mirror_overview, name='main_mirror_overview'),
+    path('mirror/main/chunks/', main_mirror_download, name='main_mirror_download'),
 ]
