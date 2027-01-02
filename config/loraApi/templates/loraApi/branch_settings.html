@@ -86,6 +86,7 @@
     .progress { height:6px; overflow:hidden; background:#e6ecea; border-radius:6px; }
     .progress span { display:block; height:100%; background:var(--teal); border-radius:6px; }
     .removal-text { display:flex; justify-content:space-between; gap:10px; margin-top:5px; color:var(--muted); font:11px Poppins,Arial,sans-serif; }
+    .removal-reason { max-width:280px; margin-top:5px; color:var(--red); font:11px/1.4 Poppins,Arial,sans-serif; overflow-wrap:anywhere; }
     .removal-text .failed { color:var(--red); font-weight:700; }
     .action-button { display:inline-flex; align-items:center; height:28px; margin:6px 0 0 8px; padding:0 10px; color:var(--red); background:var(--red-soft); border:1px solid #f3c9c2; border-radius:4px; cursor:pointer; font:700 10px Poppins,Arial,sans-serif; text-transform:uppercase; }
     .action-button:hover { color:#fff; background:var(--red); border-color:var(--red); }
@@ -373,7 +374,10 @@
       html += `<div class="removal"><div class="progress" aria-hidden="true"><span style="width:${percent}%"></span></div>
         <div class="removal-text"><span>Taken back: ${done} of ${total}</span>${failed ? `<span class="failed">${failed} failed</span>` : (waiting ? `<span>${waiting} waiting</span>` : '<span>Done</span>')}</div></div>`;
     }
-    if (!branch.share_products && (!total || failed)) {
+    (branch.removal_errors || []).forEach(item => {
+      html += `<div class="removal-reason"><strong>${escapeHtml(item.branch)}</strong> (${item.count}): ${escapeHtml(item.error || 'No reason was given.')}</div>`;
+    });
+    if (!branch.share_products && !waiting) {
       html += `<button type="button" class="action-button" data-take-back="${escapeHtml(branch.name)}">${failed ? 'Retry failed removals' : 'Remove its products from other branches'}</button>`;
     }
     return html;
@@ -549,6 +553,7 @@
         <ul class="safe-list">
           <li>${name} keeps all of its products.</li>
           <li>Products with stock at another branch are left alone.</li>
+          <li>Other branches set to Own products only are left alone.</li>
           <li>Sales history is kept; products are deactivated, not erased.</li>
         </ul>`;
       takeBackPasswordField.hidden = false;

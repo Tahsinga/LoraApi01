@@ -798,10 +798,13 @@ def products_shared_out_from(source_branch):
     """Products that came from source_branch and were copied to other branches.
 
     A product counts as the branch's own when its first catalog row is that branch's,
-    and no other branch holds any stock of it, so stock elsewhere is never taken away.
+    and no sharing branch holds any stock of it, so stock elsewhere is never taken away.
+    Other branches that keep their own products are left alone: the same number there
+    can be a different product. Nothing is removed there, so their stock does not count.
     Returns {product_id: product_name} and the other-branch rows to deactivate.
     """
     source_key = source_branch.strip().lower()
+    own_product_branches = isolated_product_branches()
     source_ids = set(ProductCatalog.objects.filter(branch__iexact=source_branch).values_list('product_id', flat=True))
     origin = {}
     names = {}
@@ -815,6 +818,8 @@ def products_shared_out_from(source_branch):
         origin.setdefault(product_id, branch_key)
         if branch_key == source_key:
             names[product_id] = product_name
+            continue
+        if branch_key in own_product_branches:
             continue
         if quantity:
             stocked_elsewhere.add(product_id)
@@ -874,6 +879,7 @@ def branch_shared_products_api(request):
             )
         }
         new_rows = []
+        retry_ids = []
         for target_branch, product_id, product_name in targets:
             current = existing.get((target_branch.strip().lower(), product_id))
             if current is None:
@@ -884,13 +890,16 @@ def branch_shared_products_api(request):
                     source_branch=branch,
                     requested_by=request.user.get_username(),
                 ))
-            elif current.status == 'failed':
-                current.status = 'pending'
-                current.error = ''
-                current.save(update_fields=['status', 'error', 'updated_at'])
+            elif current.status != 'pending':
+                # Failed, or marked done while the website still lists the product there: send it again.
+                retry_ids.append(current.pk)
             else:
                 continue
             queued += 1
+        for start in range(0, len(retry_ids), 1000):
+            BranchProductRemoval.objects.filter(pk__in=retry_ids[start:start + 1000]).update(
+                status='pending', error='', source_branch=branch, updated_at=timezone.now(),
+            )
         BranchProductRemoval.objects.bulk_create(new_rows, batch_size=1000)
     summary['queued'] = queued
     return JsonResponse(summary)
@@ -923,9 +932,16 @@ def branch_settings_api(request):
         }
         isolated = isolated_product_branches()
         removal_counts = {}
+        removal_errors = {}
         try:
             for row in BranchProductRemoval.objects.values('source_branch', 'status').annotate(total=Count('id')):
                 removal_counts.setdefault(row['source_branch'].strip().lower(), {})[row['status']] = row['total']
+            for row in BranchProductRemoval.objects.filter(status='failed').order_by().values(
+                'source_branch', 'branch', 'error',
+            ).annotate(total=Count('id')).order_by('-total', 'branch'):
+                reasons = removal_errors.setdefault(row['source_branch'].strip().lower(), [])
+                if len(reasons) < 5:
+                    reasons.append({'branch': row['branch'], 'error': row['error'][:300], 'count': row['total']})
         except (OperationalError, ProgrammingError):
             pass
         keys = {key.branch.strip().lower(): key for key in BranchApiKey.objects.all()}
@@ -942,6 +958,7 @@ def branch_settings_api(request):
                     status: removal_counts.get(name.lower(), {}).get(status, 0)
                     for status in ('pending', 'completed', 'failed')
                 },
+                'removal_errors': removal_errors.get(name.lower(), []),
             }
             for name in known_branch_names()
         ]
@@ -5368,6 +5385,16 @@ def publish_product_catalog(request):
         for row_branch in {row.branch for row in catalog_rows}
     }
     catalog_rows = [row for row in catalog_rows if row.product_id not in deleted_ids[row.branch]]
+    # The Main PC keeps an old copy of every branch's list and sends it again when it starts.
+    # A product taken off a branch must not come back that way; only the branch's own stock
+    # snapshot can show that it is really there.
+    taken_off = {
+        (removed_branch.strip().casefold(), product_id)
+        for removed_branch, product_id in BranchProductRemoval.objects.filter(
+            status='completed', product_id__in={row.product_id for row in catalog_rows},
+        ).order_by().values_list('branch', 'product_id')
+    } if catalog_rows else set()
+    catalog_rows = [row for row in catalog_rows if (row.branch.strip().casefold(), row.product_id) not in taken_off]
     received_count = len(catalog_rows)
 
     # Skip rows whose stored values are already identical. Re-upserting them only

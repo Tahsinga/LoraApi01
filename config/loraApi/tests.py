@@ -4223,6 +4223,58 @@ class BranchProductSharingTests(TestCase):
 		self.assertFalse(settings['GWERU']['share_products'])
 		self.assertTrue(settings['COMPLEX']['share_products'])
 
+
+	def finish_removals(self, branch, success=True, error=''):
+		for item in self.client.get(f'/api/branch-sync/?branch={branch}').json()['pending_product_deletions']:
+			self.client.post('/api/products/delete/complete/', data=json.dumps({
+				'branch': branch, 'request_id': item['request_id'], 'success': success, 'error': error,
+			}), content_type='application/json')
+
+	def main_pc_sends(self, branch, product_id, name):
+		return self.client.post('/api/products/publish/', data=json.dumps({'products': [
+			{'branch': branch, 'product_id': product_id, 'product_name': name, 'available_quantity': 0, 'selling_price': '1.00'},
+		]}), content_type='application/json')
+
+	def test_main_pc_cannot_bring_back_a_removed_product(self):
+		self.set_sharing('GWERU', False)
+		self.take_back('remove', self.password)
+		self.finish_removals('COMPLEX')
+		self.assertEqual(self.main_pc_sends('Complex', 20, 'Gweru Soap').status_code, 200)
+		self.assertFalse(ProductCatalog.objects.filter(branch__iexact='COMPLEX', product_id=20).exists())
+		# Other products, and the same product at its own branch, are still accepted.
+		self.main_pc_sends('COMPLEX', 50, 'New Milk')
+		self.main_pc_sends('GWERU', 20, 'Gweru Soap Big')
+		self.assertTrue(ProductCatalog.objects.filter(branch='COMPLEX', product_id=50).exists())
+		self.assertEqual(ProductCatalog.objects.get(branch='GWERU', product_id=20).product_name, 'Gweru Soap Big')
+
+	def test_remove_again_clears_products_that_came_back(self):
+		self.set_sharing('GWERU', False)
+		self.take_back('remove', self.password)
+		self.finish_removals('COMPLEX')
+		ProductCatalog.objects.create(branch='COMPLEX', product_id=20, product_name='Gweru Soap', available_quantity=0)
+		self.assertEqual(self.take_back('remove', self.password).json()['queued'], 1)
+		self.finish_removals('COMPLEX')
+		self.assertFalse(ProductCatalog.objects.filter(branch='COMPLEX', product_id=20).exists())
+
+	def test_failed_removal_shows_why_and_can_be_retried(self):
+		self.set_sharing('GWERU', False)
+		self.take_back('remove', self.password)
+		self.finish_removals('COMPLEX', success=False, error='Lock request time out period exceeded.')
+		gweru = {item['name']: item for item in self.client.get('/api/branches/settings/').json()['branches']}['GWERU']
+		self.assertEqual(gweru['removals']['failed'], 1)
+		self.assertEqual(gweru['removal_errors'], [{'branch': 'COMPLEX', 'error': 'Lock request time out period exceeded.', 'count': 1}])
+		self.assertEqual(self.take_back('remove', self.password).json()['queued'], 1)
+		self.finish_removals('COMPLEX')
+		self.assertEqual(BranchProductRemoval.objects.get(branch='COMPLEX').status, 'completed')
+
+	def test_other_own_product_branches_are_left_alone(self):
+		ProductCatalog.objects.create(branch='MVUMA', product_id=20, product_name='Mvuma Sugar', available_quantity=9)
+		self.set_sharing('GWERU', False)
+		self.set_sharing('MVUMA', False)
+		names = [item['name'] for item in self.take_back('preview').json()['branches']]
+		self.assertEqual(names, ['COMPLEX', 'WEST'])
+
+
 class RestoreAtChosenBranchesTests(TestCase):
     def setUp(self):
         user = get_user_model().objects.create_user(username='restore-user', password='RestorePass4182!')
