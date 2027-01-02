@@ -3,7 +3,8 @@
  * While the page loads data the user asked for (opening the page, a click, typing, changing
  * a filter), the page content blurs and a spinner shows. Background refreshes that run on
  * a timer do not count, so live pages do not flicker. Pages with their own spinner set
- * <body data-own-loading>.
+ * <body data-own-loading>. A part of a page that shows its own progress, and must not be
+ * blurred while someone works in it, sets data-quiet-loading.
  */
 (() => {
   if (window.__loraLoading) return;
@@ -19,9 +20,12 @@
   let layer = null;
 
   // Typing in a search box does not count (the page would blur on every key); Enter does.
-  ['pointerdown', 'change', 'submit'].forEach(type =>
-    document.addEventListener(type, () => { lastAction = Date.now(); }, true));
-  document.addEventListener('keydown', event => { if (event.key === 'Enter') lastAction = Date.now(); }, true);
+  function acted(event) {
+    const quiet = event.target instanceof Element && event.target.closest('[data-quiet-loading]');
+    lastAction = quiet ? 0 : Date.now();
+  }
+  ['pointerdown', 'change', 'submit'].forEach(type => document.addEventListener(type, acted, true));
+  document.addEventListener('keydown', event => { if (event.key === 'Enter') acted(event); }, true);
 
   function ownSpinner() {
     return document.body && document.body.hasAttribute('data-own-loading');
