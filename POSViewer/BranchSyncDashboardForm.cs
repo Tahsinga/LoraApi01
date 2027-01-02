@@ -31,6 +31,7 @@ public sealed class BranchSyncDashboardForm : Form
     private DateTimeOffset? _caseSettingsReportedAt;
     private bool _caseColumnsMissingLogged;
     private DateTimeOffset? _posUsersReportedAt;
+    private DateTimeOffset? _fiscalReceiptsSentAt;
     private const int SalesDaysStartupDays = 31;
     private const int SalesDaysHourlyDays = 7;
     // What Lora already has per day, so only days that changed are sent.
@@ -408,6 +409,7 @@ public sealed class BranchSyncDashboardForm : Form
             var changedStock = pendingDeletions.Count + pendingTransfers.Count + pendingPriceUpdates.Count
                 + pendingProductCreations.Count + pendingProductDeletions.Count > 0;
             await PublishBranchStockSnapshotAsync(client, branchName, changedStock);
+            await SendFiscalReceiptsAsync(client, branchName);
         }
         catch (Exception ex)
         {
@@ -418,6 +420,28 @@ public sealed class BranchSyncDashboardForm : Form
         finally
         {
             _syncGate.Release();
+        }
+    }
+
+    // Receipts from the fiscalisation app on this PC, for Lora's Tax reports page.
+    private async Task SendFiscalReceiptsAsync(HttpClient client, string branchName)
+    {
+        if (string.IsNullOrWhiteSpace(_settings.BranchKey)
+            || (_fiscalReceiptsSentAt.HasValue && DateTimeOffset.UtcNow - _fiscalReceiptsSentAt.Value < TimeSpan.FromMinutes(10)))
+        {
+            return;
+        }
+
+        _fiscalReceiptsSentAt = DateTimeOffset.UtcNow;
+        try
+        {
+            var statePath = Path.Combine(Path.GetDirectoryName(ConnectionSettings.StoragePath)!, $"fiscal-upload-{ConnectionSettings.ProfileName}.json");
+            var message = await new FiscalReceiptUploader(statePath, _settings.FiscalDataFolder).UploadAsync(client, _settings.GetApiBaseUrl(), branchName);
+            AddSyncLog($"[{DateTime.Now:HH:mm:ss}] [TAX] {message}");
+        }
+        catch (Exception ex)
+        {
+            AddSyncLog($"[{DateTime.Now:HH:mm:ss}] WARNING: [TAX] Fiscal receipts not sent, retrying in 10 minutes: {ex.Message}");
         }
     }
 

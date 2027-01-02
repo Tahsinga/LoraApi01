@@ -210,7 +210,7 @@ public sealed class ConnectionForm : Form
         _branchKeyTextBox.Location = new Point(160, 446);
         _branchKeyTextBox.Size = new Size(300, 28);
         _branchKeyTextBox.UseSystemPasswordChar = true;
-        _branchKeyTextBox.PlaceholderText = "From Lora Settings (for POS users)";
+        _branchKeyTextBox.PlaceholderText = "From Lora Settings (POS users, tax reports)";
 
         _testSqlButton.Text = "Test SQL";
         _testSqlButton.Size = new Size(125, 35);
@@ -358,6 +358,7 @@ public sealed class ConnectionForm : Form
             DeviceRole = _deviceRoleComboBox.SelectedItem?.ToString() ?? "Branch PC",
             BranchName = _branchNameTextBox.Text.Trim(),
             BranchKey = _branchKeyTextBox.Text.Trim(),
+            FiscalDataFolder = ConnectionSettings.Load().FiscalDataFolder,
             ApiBaseUrl = string.IsNullOrWhiteSpace(_apiUrlTextBox.Text) ? ConnectionSettings.DefaultApiBaseUrl : _apiUrlTextBox.Text.Trim(),
             PrinterName = _printerComboBox.SelectedItem?.ToString() == "No printers found" ? string.Empty : _printerComboBox.SelectedItem?.ToString() ?? string.Empty
         };

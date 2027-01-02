@@ -21,6 +21,8 @@ public sealed class ConnectionSettings
     public string PrinterName { get; set; } = "";
     // Per-branch secret from the Lora Settings page; stored encrypted for this Windows user.
     public string BranchKey { get; set; } = "";
+    // Only needed when the fiscalisation app's data is not in this Windows user's AppData folder.
+    public string FiscalDataFolder { get; set; } = "";
     public static string ProfileName { get; private set; } = "default";
 
     public static void ConfigureProfile(string[] args)
@@ -118,7 +120,8 @@ public sealed class ConnectionSettings
                 ? DefaultApiBaseUrl
                 : NormalizeApiBaseUrl(settings.ApiBaseUrl),
             PrinterName = settings.PrinterName?.Trim() ?? string.Empty,
-            BranchKey = string.IsNullOrWhiteSpace(settings.BranchKey) ? string.Empty : Encrypt(settings.BranchKey.Trim())
+            BranchKey = string.IsNullOrWhiteSpace(settings.BranchKey) ? string.Empty : Encrypt(settings.BranchKey.Trim()),
+            FiscalDataFolder = settings.FiscalDataFolder?.Trim() ?? string.Empty
         };
 
         var json = JsonSerializer.Serialize(payload, new JsonSerializerOptions { WriteIndented = true });
