@@ -7440,6 +7440,10 @@ def branch_posviewer_update(request):
         if row.update_to and posviewer_version_key(row.app_version) >= posviewer_version_key(row.update_to):
             row.status, row.message, row.status_at, row.progress = 'done', f'Now running {row.app_version}.', now, 100
             row.update_to = ''
+        elif not row.update_to and row.status in ('downloading', 'installing'):
+            # A late report (a second PC of the branch, or a cancel just as it started) must not
+            # leave the branch "Installing" for ever: that hides its Update button.
+            row.status, row.message, row.status_at, row.progress = 'done', f'Now running {row.app_version}.', now, 100
         row.save()
         latest = latest_posviewer_release(row.app)
         install = bool(row.update_to and row.status in ('requested', 'downloading', 'installing') and latest)

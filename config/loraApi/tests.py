@@ -5109,6 +5109,20 @@ class PosViewerUpdateTests(TestCase):
 		self.assertEqual((self.state()['status'], self.state()['up_to_date']), ('done', True))
 		self.assertEqual(self.client.post('/api/posviewer/updates/', data=json.dumps({'action': 'update', 'branch': 'WEST'}), content_type='application/json').status_code, 409)
 
+	def test_late_installing_report_does_not_block_the_next_update(self):
+		press = lambda: self.client.post('/api/posviewer/updates/', data=json.dumps({'action': 'update', 'branch': 'WEST'}), content_type='application/json').status_code
+		self.upload('1.61', b'one')
+		self.assertEqual(press(), 200)
+		self.assertTrue(self.branch(version='1.60')['install'])
+		self.branch(version='1.61')  # finished on one PC
+		self.branch('post', status='installing')  # reported late by another
+		self.upload('1.62', b'two')
+		self.assertEqual(self.state()['status'], 'installing')
+		self.assertFalse(self.branch(version='1.61')['install'])
+		self.assertEqual((self.state()['status'], self.state()['up_to_date']), ('done', False))
+		self.assertEqual(press(), 200)
+		self.assertTrue(self.branch(version='1.61')['install'])
+
 	def test_only_admins_upload_and_branches_need_their_key(self):
 		self.assertEqual(self.client.get('/api/posviewer/branch/update/?branch=WEST&version=1.58').status_code, 403)
 		self.assertEqual(self.client.get('/api/posviewer/branch/download/?branch=WEST').status_code, 403)
