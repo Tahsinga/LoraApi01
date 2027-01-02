@@ -20,6 +20,10 @@ public sealed class BranchSyncDashboardForm : Form
     private readonly ConnectionSettings _settings;
     private readonly ListBox _syncQueueListBox = new();
     private readonly Label _statusLabel = new();
+    private readonly DataGridView _jobs = Look.Table("Job", "State", "Last done");
+    private const int WebsiteJob = 0;
+    private const int CommandsJob = 1;
+    private const int MainJob = 2;
     private readonly Button _syncNowButton = new();
     private readonly PosViewerUpdater _updater = new();
     private readonly FiscalAppUpdater _fiscalUpdater;
@@ -63,69 +67,33 @@ public sealed class BranchSyncDashboardForm : Form
 
         Text = $"Branch Sync Dashboard - POSViewer {PosViewerUpdater.CurrentVersion}";
         StartPosition = FormStartPosition.CenterScreen;
-        FormBorderStyle = FormBorderStyle.FixedSingle;
-        MaximizeBox = false;
-        Size = new Size(900, 600);
-        BackColor = Color.FromArgb(245, 245, 245);
+        Size = new Size(1000, 640);
+        MinimumSize = new Size(820, 480);
 
-        var titleLabel = new Label
-        {
-            Text = "Branch Sync Dashboard",
-            Font = new Font("Segoe UI", 22F, FontStyle.Bold),
-            AutoSize = true,
-            Location = new Point(20, 20),
-            ForeColor = Color.FromArgb(30, 30, 30)
-        };
-
-        var infoLabel = new Label
-        {
-            Text = $"This branch is connected as: {_settings.DeviceRole} | Server: {_settings.Server} | Database: {_settings.Database}",
-            Font = new Font("Segoe UI", 11F),
-            AutoSize = true,
-            Location = new Point(20, 68),
-            ForeColor = Color.FromArgb(60, 60, 60)
-        };
-
-        _statusLabel.Text = "Waiting for sync...";
-        _statusLabel.Location = new Point(20, 110);
-        _statusLabel.AutoSize = true;
-        _statusLabel.Font = new Font("Segoe UI", 10F, FontStyle.Bold);
-        _statusLabel.ForeColor = Color.DarkGreen;
-
-        _syncQueueListBox.Location = new Point(20, 145);
-        _syncQueueListBox.Size = new Size(ClientSize.Width - 40, ClientSize.Height - 240);
-        _syncQueueListBox.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
-        _syncQueueListBox.Font = new Font("Consolas", 10F);
-
-        _syncNowButton.Text = "Sync Now";
-        _syncNowButton.Location = new Point(20, ClientSize.Height - 60);
-        _syncNowButton.Size = new Size(120, 32);
+        _syncNowButton.Text = "Sync now";
         _syncNowButton.Click += async (_, _) => await SyncNowAsync();
-
-        _backButton.Text = "Back";
-        _backButton.Location = new Point(160, ClientSize.Height - 60);
-        _backButton.Size = new Size(120, 32);
+        _backButton.Text = "Change settings";
         _backButton.Click += (_, _) =>
         {
             _connectionForm.ShowConnectionScreen();
             Hide();
         };
-
-        Controls.Add(titleLabel);
-        Controls.Add(infoLabel);
-        Controls.Add(_statusLabel);
-        Controls.Add(_syncQueueListBox);
-        Controls.Add(_syncNowButton);
-        Controls.Add(_backButton);
+        foreach (var job in new[] { "Website", "Stock and commands from the website", "Receipts, payments and shifts for Main" })
+        {
+            _jobs.Rows.Add(job, "Starting...", "-");
+        }
+        _jobs.Columns[1].FillWeight = 130;
+        _jobs.Columns[2].FillWeight = 60;
+        Look.Arrange(this,
+            [
+                Look.Shown("Branch", _settings.BranchName, 170), Look.Shown("SQL Server", _settings.Server, 190),
+                Look.Shown("Database", _settings.Database, 120), Look.Shown("API URL", _settings.ApiBaseUrl, 270),
+                Look.Shown("Receipt printer", _settings.PrinterName, 190),
+            ],
+            [_syncNowButton, _backButton], _statusLabel, _jobs, _syncQueueListBox);
+        _statusLabel.ForeColor = Look.Good;
 
         FormClosing += (_, _) => { _autoPollTimer.Stop(); _mirrorTimer.Stop(); };
-
-        Resize += (_, _) =>
-        {
-            _syncQueueListBox.Size = new Size(ClientSize.Width - 40, ClientSize.Height - 240);
-            _syncNowButton.Location = new Point(20, ClientSize.Height - 60);
-            _backButton.Location = new Point(160, ClientSize.Height - 60);
-        };
 
         LoadSyncQueue();
 
@@ -179,6 +147,17 @@ public sealed class BranchSyncDashboardForm : Form
         }
     }
 
+    private void ShowJob(int job, string state, Color color, bool done = false)
+    {
+        var row = _jobs.Rows[job];
+        row.Cells[1].Value = state;
+        row.Cells[1].Style.ForeColor = color;
+        if (done)
+        {
+            row.Cells[2].Value = DateTime.Now.ToString("dd MMM HH:mm:ss");
+        }
+    }
+
     private void LoadSyncQueue()
     {
         _syncQueueListBox.Items.Clear();
@@ -222,10 +201,13 @@ public sealed class BranchSyncDashboardForm : Form
                 using var heartbeatContent = new StringContent(heartbeatJson, Encoding.UTF8, "application/json");
                 var heartbeatResponse = await client.PostAsync($"{apiBaseUrl}/api/branches/", heartbeatContent);
                 AddSyncLog($"[{DateTime.Now:HH:mm:ss}] [CONNECTION] Web API reachable for branch {branchName}: {heartbeatResponse.StatusCode}.");
+                ShowJob(WebsiteJob, heartbeatResponse.IsSuccessStatusCode ? "Connected" : $"Website problem: {(int)heartbeatResponse.StatusCode}",
+                    heartbeatResponse.IsSuccessStatusCode ? Look.Good : Look.Problem, done: heartbeatResponse.IsSuccessStatusCode);
             }
             catch (HttpRequestException ex)
             {
                 AddSyncLog($"[{DateTime.Now:HH:mm:ss}] ✗ [CONNECTION] Web API heartbeat failed: {ex.Message}");
+                ShowJob(WebsiteJob, "Not connected", Look.Problem);
             }
 
             if (!_sharedProductCatalogSince.HasValue || DateTimeOffset.UtcNow - _sharedProductCatalogSince.Value >= TimeSpan.FromMinutes(1))
@@ -258,6 +240,7 @@ public sealed class BranchSyncDashboardForm : Form
             {
                 _statusLabel.ForeColor = Color.DarkRed;
                 _statusLabel.Text = $"Sync failed: {response.StatusCode} at {apiBaseUrl}";
+                ShowJob(CommandsJob, "Trying again in 30 seconds", Look.Problem);
                 return;
             }
 
@@ -266,6 +249,7 @@ public sealed class BranchSyncDashboardForm : Form
             {
                 _statusLabel.ForeColor = Color.DarkRed;
                 _statusLabel.Text = $"Sync failed: API returned {mediaType ?? "unknown content"} at {apiBaseUrl}";
+                ShowJob(CommandsJob, "Trying again in 30 seconds", Look.Problem);
                 AddSyncLog($"[{DateTime.Now:HH:mm:ss}] ✗ API URL is not returning JSON. Check that one Django server is running on port 8000.");
                 return;
             }
@@ -275,6 +259,7 @@ public sealed class BranchSyncDashboardForm : Form
             {
                 _statusLabel.ForeColor = Color.DarkRed;
                 _statusLabel.Text = "Sync failed: no data returned from gateway.";
+                ShowJob(CommandsJob, "Trying again in 30 seconds", Look.Problem);
                 return;
             }
 
@@ -405,6 +390,7 @@ public sealed class BranchSyncDashboardForm : Form
                 _statusLabel.Text = transferQueueFailed
                     ? $"Transfer queued for retry | Branch: {branchName}"
                     : $"✓ Sync complete | Branch: {branchName}";
+                ShowJob(CommandsJob, transferQueueFailed ? "Transfer waiting to try again" : "Up to date", transferQueueFailed ? Look.Waiting : Look.Good, done: !transferQueueFailed);
                 AddSyncLog(transferQueueFailed
                     ? $"[{DateTime.Now:HH:mm:ss}] [TRANSFER] Queue paused; retrying from the oldest pending transfer on the next poll."
                     : $"[{DateTime.Now:HH:mm:ss}] === SYNC COMPLETE ===");
@@ -413,6 +399,7 @@ public sealed class BranchSyncDashboardForm : Form
             {
                 _statusLabel.ForeColor = Color.DarkGreen;
                 _statusLabel.Text = $"No pending transactions | Branch: {branchName}";
+                ShowJob(CommandsJob, "Up to date", Look.Good, done: true);
                 AddSyncLog($"[{DateTime.Now:HH:mm:ss}] [POLL] No pending transactions for {branchName}. Transfers={pendingTransfers.Count}, reports={pendingReports.Count}, cancellations={pendingDeletions.Count}.");
             }
 
@@ -426,6 +413,7 @@ public sealed class BranchSyncDashboardForm : Form
         {
             _statusLabel.ForeColor = Color.DarkRed;
             _statusLabel.Text = $"Sync error at {apiBaseUrl}: {ex.Message}";
+            ShowJob(CommandsJob, "Trying again in 30 seconds", Look.Problem);
             AddSyncLog($"[{DateTime.Now:HH:mm:ss}] ✗ ERROR at {apiBaseUrl}: {ex.Message}");
         }
         finally
@@ -441,9 +429,17 @@ public sealed class BranchSyncDashboardForm : Form
         var branchName = _settings.BranchName?.Trim() ?? string.Empty;
         if (_mirrorBusy || branchName.Length == 0 || string.IsNullOrWhiteSpace(_settings.BranchKey))
         {
+            if (!_mirrorBusy)
+            {
+                ShowJob(MainJob, branchName.Length == 0 ? "No branch name" : "No branch key yet (website Settings)", Look.Waiting);
+            }
             return;
         }
         _mirrorBusy = true;
+        if (_mirror is null)
+        {
+            ShowJob(MainJob, "Sending the first copy...", Look.Waiting);
+        }
         try
         {
             using var client = new HttpClient { Timeout = TimeSpan.FromMinutes(3) };
@@ -456,9 +452,11 @@ public sealed class BranchSyncDashboardForm : Form
                 AddSyncLog($"[{DateTime.Now:HH:mm:ss}] [MAIN] {message}");
             }
             _mirrorProblem = string.Empty;
+            ShowJob(MainJob, "Up to date", Look.Good, done: true);
         }
         catch (Exception ex)
         {
+            ShowJob(MainJob, "Trying again in a minute", Look.Problem);
             // Say each problem once, not every minute.
             if (ex.Message != _mirrorProblem)
             {

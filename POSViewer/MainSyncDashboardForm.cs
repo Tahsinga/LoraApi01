@@ -30,67 +30,25 @@ public sealed class MainSyncDashboardForm : Form
 
         Text = "Main Sync Dashboard";
         StartPosition = FormStartPosition.CenterScreen;
-        FormBorderStyle = FormBorderStyle.FixedSingle;
-        MaximizeBox = false;
-        Size = new Size(900, 600);
-        BackColor = Color.FromArgb(245, 245, 245);
-
-        var titleLabel = new Label
-        {
-            Text = "Main Sync Dashboard",
-            Font = new Font("Segoe UI", 22F, FontStyle.Bold),
-            AutoSize = true,
-            Location = new Point(20, 20),
-            ForeColor = Color.FromArgb(30, 30, 30)
-        };
-
-        var infoLabel = new Label
-        {
-            Text = $"This PC is connected as: {_settings.DeviceRole} | Server: {_settings.Server} | Database: {_settings.Database}",
-            Font = new Font("Segoe UI", 11F),
-            AutoSize = true,
-            Location = new Point(20, 68),
-            ForeColor = Color.FromArgb(60, 60, 60)
-        };
+        Size = new Size(1000, 640);
+        MinimumSize = new Size(820, 480);
 
         _statusLabel.Text = "Waiting for Main sync...";
-        _statusLabel.Location = new Point(20, 110);
-        _statusLabel.AutoSize = true;
-        _statusLabel.Font = new Font("Segoe UI", 10F, FontStyle.Bold);
-        _statusLabel.ForeColor = Color.DarkGreen;
-
-        _syncLogListBox.Location = new Point(20, 145);
-        _syncLogListBox.Size = new Size(ClientSize.Width - 40, ClientSize.Height - 240);
-        _syncLogListBox.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
-        _syncLogListBox.Font = new Font("Consolas", 10F);
-
-        _syncNowButton.Text = "Sync Now";
-        _syncNowButton.Location = new Point(20, ClientSize.Height - 60);
-        _syncNowButton.Size = new Size(120, 32);
+        _syncNowButton.Text = "Sync now";
         _syncNowButton.Click += async (_, _) => await SyncNowAsync();
-
-        _backButton.Text = "Back";
-        _backButton.Location = new Point(160, ClientSize.Height - 60);
-        _backButton.Size = new Size(120, 32);
+        _backButton.Text = "Change settings";
         _backButton.Click += (_, _) =>
         {
             _connectionForm.ShowConnectionScreen();
             Hide();
         };
-
-        Controls.Add(titleLabel);
-        Controls.Add(infoLabel);
-        Controls.Add(_statusLabel);
-        Controls.Add(_syncLogListBox);
-        Controls.Add(_syncNowButton);
-        Controls.Add(_backButton);
-
-        Resize += (_, _) =>
-        {
-            _syncLogListBox.Size = new Size(ClientSize.Width - 40, ClientSize.Height - 240);
-            _syncNowButton.Location = new Point(20, ClientSize.Height - 60);
-            _backButton.Location = new Point(160, ClientSize.Height - 60);
-        };
+        Look.Arrange(this,
+            [
+                Look.Shown("PC role", _settings.DeviceRole, 110), Look.Shown("SQL Server", _settings.Server, 190),
+                Look.Shown("Database", _settings.Database, 150), Look.Shown("API URL", _settings.ApiBaseUrl, 270),
+            ],
+            [_syncNowButton, _backButton], _statusLabel, log: _syncLogListBox);
+        _statusLabel.ForeColor = Look.Good;
         FormClosing += (_, _) => _autoSyncTimer.Stop();
 
         AddLog("[MAIN] Main PC ready to receive products from branches.");

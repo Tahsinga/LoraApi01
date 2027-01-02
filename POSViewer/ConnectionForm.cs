@@ -22,8 +22,6 @@ public sealed class ConnectionForm : Form
     private readonly Button _testApiButton = new();
     private readonly Button _saveAndConnectButton = new();
     private readonly Label _statusLabel = new();
-    private readonly Label _usernameLabel = new();
-    private readonly Label _passwordLabel = new();
 
     private bool _autoLoginAttempted;
     private CancellationTokenSource? _autoLoginRetryCts;
@@ -107,132 +105,40 @@ public sealed class ConnectionForm : Form
 
     private void InitializeComponent()
     {
-        Text = $"SQL Connection - POSViewer {PosViewerUpdater.CurrentVersion}";
+        Text = $"Lora POS Returns {PosViewerUpdater.CurrentVersion} - Settings";
         StartPosition = FormStartPosition.CenterScreen;
         FormBorderStyle = FormBorderStyle.FixedSingle;
         MaximizeBox = false;
         MinimizeBox = false;
-        Size = new Size(520, 650);
+        Size = new Size(760, 440);
 
-        var titleLabel = new Label
-        {
-            Text = "Connect to SQL Server",
-            Font = new Font("Segoe UI", 16F, FontStyle.Bold),
-            AutoSize = true,
-            Location = new Point(20, 20)
-        };
-
-        var serverLabel = new Label { Text = "Server:", Location = new Point(20, 70), AutoSize = true };
-        _serverTextBox.Location = new Point(160, 66);
-        _serverTextBox.Size = new Size(300, 28);
         _serverTextBox.Text = "(localdb)\\MSSQLLocalDB";
-
-        var databaseLabel = new Label { Text = "Database:", Location = new Point(20, 110), AutoSize = true };
-        _databaseTextBox.Location = new Point(160, 106);
-        _databaseTextBox.Size = new Size(300, 28);
         _databaseTextBox.Text = "POS";
-
-        _usernameLabel.Text = "Username:";
-        _usernameLabel.Location = new Point(20, 150);
-        _usernameLabel.AutoSize = true;
-        _usernameTextBox.Location = new Point(160, 146);
-        _usernameTextBox.Size = new Size(300, 28);
-
-        _passwordLabel.Text = "Password:";
-        _passwordLabel.Location = new Point(20, 190);
-        _passwordLabel.AutoSize = true;
-        _passwordTextBox.Location = new Point(160, 186);
-        _passwordTextBox.Size = new Size(300, 28);
         _passwordTextBox.UseSystemPasswordChar = true;
-
-        _integratedSecurityCheckBox.Text = "Use Windows Authentication";
-        _integratedSecurityCheckBox.Location = new Point(160, 225);
+        _integratedSecurityCheckBox.Text = "Use Windows login for SQL";
+        _integratedSecurityCheckBox.AutoSize = true;
         _integratedSecurityCheckBox.Checked = true;
         _integratedSecurityCheckBox.CheckedChanged += (_, _) => UpdateAuthenticationFields();
-
-        _rememberLoginCheckBox.Text = "Remember my connection";
-        _rememberLoginCheckBox.Location = new Point(160, 255);
+        _rememberLoginCheckBox.Text = "Remember my settings";
+        _rememberLoginCheckBox.AutoSize = true;
         _rememberLoginCheckBox.Checked = true;
-
-        var apiUrlLabel = new Label
-        {
-            Text = "API URL:",
-            Location = new Point(20, 290),
-            AutoSize = true
-        };
-
-        _apiUrlTextBox.Location = new Point(160, 286);
-        _apiUrlTextBox.Size = new Size(300, 28);
         _apiUrlTextBox.Text = ConnectionSettings.DefaultApiBaseUrl;
-
-        var deviceRoleLabel = new Label
-        {
-            Text = "PC Role:",
-            Location = new Point(20, 330),
-            AutoSize = true
-        };
-
         _deviceRoleComboBox.DropDownStyle = ComboBoxStyle.DropDownList;
-        _deviceRoleComboBox.Location = new Point(160, 326);
-        _deviceRoleComboBox.Size = new Size(300, 28);
         _deviceRoleComboBox.Items.Add("Branch PC");
         _deviceRoleComboBox.Items.Add("Main PC");
         _deviceRoleComboBox.SelectedItem = "Branch PC";
-
-        var branchNameLabel = new Label
-        {
-            Text = "Branch name:",
-            Location = new Point(20, 370),
-            AutoSize = true
-        };
-        _branchNameTextBox.Location = new Point(160, 366);
-        _branchNameTextBox.Size = new Size(300, 28);
-        _branchNameTextBox.PlaceholderText = "Required for Branch PC";
-
-        var printerLabel = new Label
-        {
-            Text = "Receipt Printer:",
-            Location = new Point(20, 410),
-            AutoSize = true
-        };
-
+        _branchNameTextBox.PlaceholderText = "Needed for a Branch PC";
         _printerComboBox.DropDownStyle = ComboBoxStyle.DropDownList;
-        _printerComboBox.Location = new Point(160, 406);
-        _printerComboBox.Size = new Size(300, 28);
         LoadPrinters();
-
-        var branchKeyLabel = new Label
-        {
-            Text = "Branch key:",
-            Location = new Point(20, 450),
-            AutoSize = true
-        };
-        _branchKeyTextBox.Location = new Point(160, 446);
-        _branchKeyTextBox.Size = new Size(300, 28);
         _branchKeyTextBox.UseSystemPasswordChar = true;
-        _branchKeyTextBox.PlaceholderText = "From Lora Settings (POS users, tax reports)";
 
         _testSqlButton.Text = "Test SQL";
-        _testSqlButton.Size = new Size(125, 35);
-        _testSqlButton.Location = new Point(160, 490);
         _testSqlButton.Click += async (_, _) => await TestSqlConnectionAsync();
-
-        _testPrinterButton.Text = "Test Printer";
-        _testPrinterButton.Size = new Size(125, 35);
-        _testPrinterButton.Location = new Point(25, 490);
+        _testPrinterButton.Text = "Test printer";
         _testPrinterButton.Click += (_, _) => TestPrinter();
-
         _testApiButton.Text = "Test API";
-        _testApiButton.Size = new Size(125, 35);
-        _testApiButton.Location = new Point(295, 490);
         _testApiButton.Click += async (_, _) => await TestApiConnectionAsync();
-
-        _saveAndConnectButton.Text = "Save & Connect";
-        _saveAndConnectButton.Size = new Size(150, 35);
-        _saveAndConnectButton.Location = new Point(160, 535);
-        _saveAndConnectButton.BackColor = Color.FromArgb(0, 120, 215);
-        _saveAndConnectButton.ForeColor = Color.White;
-        _saveAndConnectButton.FlatStyle = FlatStyle.Flat;
+        _saveAndConnectButton.Text = "Save and connect";
         _saveAndConnectButton.Click += async (_, _) =>
         {
             _autoLoginRetryCts?.Cancel();
@@ -248,36 +154,21 @@ public sealed class ConnectionForm : Form
             await TryConnectAsync(settings, showSuccessMessage: true, showDashboardAfterSuccess: true);
         };
 
-        _statusLabel.AutoSize = true;
-        _statusLabel.Location = new Point(20, 585);
-        _statusLabel.ForeColor = Color.ForestGreen;
+        _statusLabel.ForeColor = Look.Good;
 
-        Controls.Add(titleLabel);
-        Controls.Add(serverLabel);
-        Controls.Add(_serverTextBox);
-        Controls.Add(databaseLabel);
-        Controls.Add(_databaseTextBox);
-        Controls.Add(_usernameLabel);
-        Controls.Add(_usernameTextBox);
-        Controls.Add(_passwordLabel);
-        Controls.Add(_passwordTextBox);
-        Controls.Add(_integratedSecurityCheckBox);
-        Controls.Add(_rememberLoginCheckBox);
-        Controls.Add(apiUrlLabel);
-        Controls.Add(_apiUrlTextBox);
-        Controls.Add(deviceRoleLabel);
-        Controls.Add(_deviceRoleComboBox);
-        Controls.Add(branchNameLabel);
-        Controls.Add(_branchNameTextBox);
-        Controls.Add(branchKeyLabel);
-        Controls.Add(_branchKeyTextBox);
-        Controls.Add(printerLabel);
-        Controls.Add(_printerComboBox);
-        Controls.Add(_testPrinterButton);
-        Controls.Add(_testSqlButton);
-        Controls.Add(_testApiButton);
-        Controls.Add(_saveAndConnectButton);
-        Controls.Add(_statusLabel);
+        var ticks = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(4, 8, 300, 4) };
+        ticks.Controls.Add(_integratedSecurityCheckBox);
+        ticks.Controls.Add(_rememberLoginCheckBox);
+        Look.Arrange(this,
+            [
+                Look.Field("SQL Server", _serverTextBox, 210), Look.Field("Database", _databaseTextBox, 150),
+                Look.Field("SQL user", _usernameTextBox, 130), Look.Field("SQL password", _passwordTextBox, 130),
+                ticks,
+                Look.Field("API URL", _apiUrlTextBox, 300), Look.Field("PC role", _deviceRoleComboBox, 130),
+                Look.Field("Branch name", _branchNameTextBox, 200),
+                Look.Field("Branch key (from website Settings)", _branchKeyTextBox, 300), Look.Field("Receipt printer", _printerComboBox, 340),
+            ],
+            [_saveAndConnectButton, _testSqlButton, _testApiButton, _testPrinterButton], _statusLabel);
 
         UpdateAuthenticationFields();
     }
@@ -285,8 +176,6 @@ public sealed class ConnectionForm : Form
     private void UpdateAuthenticationFields()
     {
         var usingWindowsAuth = _integratedSecurityCheckBox.Checked;
-        _usernameLabel.Enabled = !usingWindowsAuth;
-        _passwordLabel.Enabled = !usingWindowsAuth;
         _usernameTextBox.Enabled = !usingWindowsAuth;
         _passwordTextBox.Enabled = !usingWindowsAuth;
     }
