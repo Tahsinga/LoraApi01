@@ -276,7 +276,11 @@
       $('#pdf').href = `/api/fiscal/report/pdf/?${query()}`;
       $('#csv').href = `/api/fiscal/report/csv/?${query()}`;
       for (const link of ['#pdf', '#csv']) $(link).setAttribute('aria-disabled', String(!data.report.currencies.length));
-      history.replaceState(null, '', `?${query()}`); // so reloading keeps the filters
+      // Reloading keeps the branch and device; the months always start at this month.
+      const kept = query();
+      kept.delete('from');
+      kept.delete('to');
+      history.replaceState(null, '', kept.size ? `?${kept}` : location.pathname);
       updated();
     } catch (error) {
       if (request !== latest) return;
@@ -324,9 +328,9 @@
   controls.device.addEventListener('change', () => load());
   controls.from.addEventListener('change', () => { if (controls.to.value < controls.from.value) controls.to.value = controls.from.value; load(); });
   controls.to.addEventListener('change', () => { if (controls.from.value > controls.to.value) controls.from.value = controls.to.value; load(); });
-  // Filters kept in the address; the lists fill in once the report arrives.
+  // Branch and device kept in the address; the lists fill in once the report arrives.
   for (const [name, value] of new URLSearchParams(location.search)) {
-    if (controls[name] && value) controls[name].add(new Option(value, value, true, true));
+    if ((name === 'branch' || name === 'device') && value) controls[name].add(new Option(value, value, true, true));
   }
   load();
 </script>
