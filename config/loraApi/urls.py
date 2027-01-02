@@ -1,4 +1,5 @@
 from django.urls import path
+from .fiscal_reports import tax_report_api, tax_report_csv, tax_report_pdf, upload_fiscal_receipts
 from .views import (
     product_sales_api, posviewer_updates_api, posviewer_upload_api, branch_posviewer_update, branch_posviewer_download,
     publish_sales_day, sales_reports_api, branch_sales_report_prints, complete_branch_sales_report_print,
@@ -90,6 +91,10 @@ urlpatterns = [
     path('products/case-links/', case_links_api, name='case_links_api'),
     path('products/case-links/branch/', branch_case_links, name='branch_case_links'),
     path('products/case-links/report/', report_branch_case_settings, name='report_branch_case_settings'),
+    path('fiscal/receipts/', upload_fiscal_receipts, name='upload_fiscal_receipts'),
+    path('fiscal/report/', tax_report_api, name='tax_report_api'),
+    path('fiscal/report/csv/', tax_report_csv, name='tax_report_csv'),
+    path('fiscal/report/pdf/', tax_report_pdf, name='tax_report_pdf'),
     path('pos-users/', pos_users_api, name='pos_users_api'),
     path('pos-users/branch/', branch_pos_user_commands, name='branch_pos_user_commands'),
     path('pos-users/branch/complete/', complete_branch_pos_user_command, name='complete_branch_pos_user_command'),

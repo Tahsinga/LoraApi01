@@ -4,3 +4,4 @@ python-decouple==3.8
 dj-database-url==2.2.0
 psycopg[binary]==3.2.13
 whitenoise==6.7.0
+reportlab==5.2.0

@@ -576,3 +576,53 @@ class PosViewerBranchUpdate(models.Model):
 
 	class Meta:
 		ordering = ['branch']
+
+
+class FiscalDevice(models.Model):
+	"""A ZIMRA fiscal device and the branch it belongs to. A device counts under one branch only."""
+	device_id = models.BigIntegerField(unique=True)
+	branch = models.CharField(max_length=255)
+	# The branch resends its full receipt history whenever it has not seen this token.
+	sync_token = models.CharField(max_length=32)
+	taxpayer_name = models.CharField(max_length=255, blank=True, default='')
+	taxpayer_tin = models.CharField(max_length=50, blank=True, default='')
+	vat_number = models.CharField(max_length=50, blank=True, default='')
+	serial_no = models.CharField(max_length=100, blank=True, default='')
+	device_branch_name = models.CharField(max_length=255, blank=True, default='')
+	last_upload_at = models.DateTimeField(null=True, blank=True)
+
+	class Meta:
+		ordering = ['branch', 'device_id']
+
+	def __str__(self):
+		return f'{self.device_id} ({self.branch})'
+
+
+class FiscalReceipt(models.Model):
+	"""A receipt recorded by a branch's LoraPOS fiscalisation app."""
+	device = models.ForeignKey(FiscalDevice, on_delete=models.CASCADE, related_name='receipts')
+	# Old app versions did not save the device number on each receipt.
+	device_unknown = models.BooleanField(default=False)
+	global_no = models.BigIntegerField()
+	# The branch's own clock time, stored unconverted (labelled UTC).
+	receipt_date = models.DateTimeField()
+	invoice_no = models.CharField(max_length=100, blank=True, default='')
+	fiscal_day_no = models.IntegerField(null=True, blank=True)
+	receipt_id = models.BigIntegerField(default=0)
+	receipt_type = models.CharField(max_length=30, default='FiscalInvoice')
+	currency = models.CharField(max_length=10, default='USD')
+	total = models.DecimalField(max_digits=20, decimal_places=4, default=0)
+	taxes = models.JSONField(default=list)
+	payments = models.JSONField(default=list)
+	errors = models.JSONField(default=list)
+	# Signed by the branch but not yet accepted by ZIMRA.
+	pending = models.BooleanField(default=False)
+
+	class Meta:
+		ordering = ['receipt_date', 'global_no']
+		constraints = [
+			models.UniqueConstraint(fields=['device', 'global_no', 'receipt_date'], name='unique_fiscal_receipt'),
+		]
+		indexes = [
+			models.Index(fields=['receipt_date'], name='fiscalreceipt_date_idx'),
+		]

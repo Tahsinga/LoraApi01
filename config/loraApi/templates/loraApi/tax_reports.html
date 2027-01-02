@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  {% load static %}<link rel="stylesheet" href="{% static 'loraApi/fonts.css' %}"><link rel="stylesheet" href="{% static 'loraApi/tables.css' %}"><script src="{% static 'loraApi/loading.js' %}"></script>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Lora | Tax reports</title>
+  <style>
+    :root { --ink:#182326; --muted:#6d7b7d; --line:#dbe3df; --paper:#f5f7f4; --white:#fff; --teal:#087f78; --teal-dark:#075d5a; --coral:#d95f4d; }
+    * { box-sizing:border-box; }
+    body { margin:0; color:var(--ink); background:var(--paper); font-family:Poppins,Arial,sans-serif; }
+    .shell { min-height:100vh; background:radial-gradient(circle at 90% 0,#dceee7 0,transparent 34%),linear-gradient(135deg,#f8faf7 0,#edf3ef 100%); }
+    main { max-width:1416px; margin:auto; padding:22px 28px 54px; }
+    h2 { margin:28px 0 4px; font-size:22px; font-weight:500; }
+    .sub { margin:0 0 10px; color:var(--muted); font:14px/1.5 Poppins,Arial,sans-serif; }
+    .toolbar { display:flex; gap:12px; align-items:end; flex-wrap:wrap; }
+    .toolbar label { display:grid; gap:5px; color:#435153; font:700 11px Poppins,Arial,sans-serif; text-transform:uppercase; }
+    select { min-width:130px; max-width:260px; height:42px; padding:0 10px; color:var(--ink); background:#fbfcfa; border:1px solid #cbd7d2; border-radius:3px; font:15px Poppins,Arial,sans-serif; }
+    select:focus { border-color:var(--teal); outline:2px solid #d9efeb; }
+    .button { display:inline-flex; align-items:center; height:42px; padding:0 16px; color:var(--teal-dark); background:#fff; border:1px solid #b9cdc7; border-radius:3px; font:700 11px Poppins,Arial,sans-serif; text-transform:uppercase; text-decoration:none; }
+    .button.primary { color:#fff; background:var(--teal); border-color:var(--teal); }
+    .button[aria-disabled=true] { opacity:.45; pointer-events:none; }
+    .status { min-height:20px; margin:12px 0; color:var(--muted); font:13px Poppins,Arial,sans-serif; }
+    .notice { margin:0 0 14px; padding:12px 16px; background:#fffbea; border:1px solid #ecd9a0; border-radius:5px; font:14px/1.5 Poppins,Arial,sans-serif; }
+    .tiles { display:flex; gap:12px; flex-wrap:wrap; }
+    .tile { min-width:150px; padding:12px 16px; background:var(--white); border:1px solid var(--line); border-radius:5px; }
+    .tile span { display:block; margin-bottom:6px; color:var(--muted); font:700 10px Poppins,Arial,sans-serif; text-transform:uppercase; }
+    .tile strong { font:500 20px Poppins,Arial,sans-serif; font-variant-numeric:tabular-nums; }
+    .tile.warn strong { color:#b23b2a; }
+    .pair { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr)); column-gap:20px; }
+    .table-wrap { overflow:auto; background:var(--white); border:1px solid var(--line); border-radius:5px; }
+    table { width:100%; border-collapse:collapse; }
+    th { padding:11px 14px; color:var(--muted); border-bottom:1px solid var(--line); text-align:left; font:700 10px Poppins,Arial,sans-serif; text-transform:uppercase; }
+    td { padding:10px 14px; border-bottom:1px solid var(--line); font:14px Poppins,Arial,sans-serif; }
+    tr:last-child td { border-bottom:0; }
+    .num { text-align:right; font-variant-numeric:tabular-nums; white-space:nowrap; }
+    tr.total td { font-weight:700; background:#f3f7f4; }
+    tr.red td { color:#b23b2a; }
+    .late { color:#b23b2a; }
+    @media (max-width:700px) { main { padding:16px 14px 32px; } }
+  </style>
+</head>
+<body>
+<div class="shell">
+  {% include 'loraApi/_topbar.html' with title='Tax reports' %}
+  <main>
+    <div class="toolbar">
+      <label>Branch<select id="branch"><option value="">All branches</option></select></label>
+      <label>Device<select id="device"><option value="">All devices</option></select></label>
+      <label>From<select id="from"></select></label>
+      <label>To<select id="to"></select></label>
+      <a id="pdf" class="button primary" aria-disabled="true">Download PDF</a>
+      <a id="csv" class="button" aria-disabled="true">Export CSV</a>
+    </div>
+    <p id="status" class="status" role="status">Loading...</p>
+    <div id="missing" class="notice" hidden></div>
+    <div id="report"></div>
+    <h2>Branch uploads</h2>
+    <p class="sub">When each branch's POSViewer last checked in with its fiscal receipts.</p>
+    <div id="devices"></div>
+  </main>
+</div>
+<script>
+  const $ = selector => document.querySelector(selector);
+  const controls = { branch: $('#branch'), device: $('#device'), from: $('#from'), to: $('#to') };
+  const moneyFormat = new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const money = value => moneyFormat.format(Number(value));
+  const monthName = value => new Date(`${value}-01T00:00:00`).toLocaleDateString('en-GB', { month: 'short', year: 'numeric' });
+  let latest = 0;
+
+  function escapeHtml(value) {
+    return String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
+  }
+
+  // Columns are [heading, isNumber]; rows are arrays of text, or { cells, style }.
+  function table(columns, rows) {
+    const body = rows.map(row => {
+      const cells = row.cells || row;
+      return `<tr class="${row.style || ''}">${cells.map((cell, index) => `<td class="${columns[index][1] ? 'num' : ''}">${escapeHtml(cell)}</td>`).join('')}</tr>`;
+    }).join('');
+    return `<div class="table-wrap"><table><thead><tr>${columns.map(([name, numeric]) => `<th class="${numeric ? 'num' : ''}">${name}</th>`).join('')}</tr></thead><tbody>${body}</tbody></table></div>`;
+  }
+
+  function fill(select, options, value) {
+    select.innerHTML = options.map(([key, label]) => `<option value="${escapeHtml(key)}">${escapeHtml(label)}</option>`).join('');
+    select.value = value;
+    if (select.selectedIndex < 0) select.selectedIndex = 0;
+  }
+
+  function query() {
+    const params = new URLSearchParams();
+    for (const [name, select] of Object.entries(controls)) if (select.value) params.set(name, select.value);
+    return params;
+  }
+
+  function renderReport(data) {
+    const { currencies, branches, taxes, payments, months, month_taxes: monthTaxes, flagged, flagged_count: flaggedCount } = data.report;
+    if (!currencies.length) {
+      $('#report').innerHTML = `<p class="notice">No fiscal receipts for ${escapeHtml(data.scope)} in ${escapeHtml(data.label)}.</p>`;
+      return;
+    }
+    const sum = field => currencies.reduce((total, row) => total + row[field], 0);
+    const tile = (label, value, warn) => `<div class="tile ${warn ? 'warn' : ''}"><span>${escapeHtml(label)}</span><strong>${escapeHtml(value)}</strong></div>`;
+    const credits = sum('credit_notes');
+    const totals = currencies.map(row => ({ style: 'total', cells: [row.currency, 'TOTAL', '', money(row.total - row.tax), money(row.tax), money(row.total)] }));
+    $('#report').innerHTML = `
+      <div class="tiles">
+        ${currencies.map(row => tile(`${row.currency} net sales`, money(row.total)) + tile(`${row.currency} VAT`, money(row.tax))).join('')}
+        ${tile('Receipts', `${sum('invoices')}${credits ? ` + ${credits} CN` : ''}`)}
+        ${tile('Flagged by ZIMRA', sum('flagged'), sum('flagged') > 0)}
+        ${tile('Waiting for ZIMRA', sum('pending'), sum('pending') > 0)}
+      </div>
+      <h2>By branch</h2>
+      ${table([['Branch'], ['Device'], ['Currency'], ['Invoices', 1], ['Credit notes', 1], ['Flagged', 1], ['Net sales', 1], ['VAT', 1]],
+        branches.map(row => [row.branch, row.device_id, row.currency, row.invoices, row.credit_notes, row.flagged, money(row.total), money(row.tax)]))}
+      <h2>Totals by tax rate</h2>
+      <p class="sub">Credit notes are netted off (negative amounts).</p>
+      ${table([['Currency'], ['Tax'], ['Lines', 1], ['Excl. tax', 1], ['Tax', 1], ['Incl. tax', 1]],
+        taxes.map(row => [row.currency, `${row.code || '-'}  ${row.percent}%`, row.lines, money(row.excl), money(row.tax), money(row.sales)]).concat(totals))}
+      <h2>Tax by month</h2>
+      ${table([['Month'], ['Currency'], ['Tax'], ['Lines', 1], ['Excl. tax', 1], ['Tax', 1], ['Incl. tax', 1]],
+        monthTaxes.map(row => [monthName(row.month), row.currency, `${row.code || '-'}  ${row.percent}%`, row.lines, money(row.excl), money(row.tax), money(row.sales)]))}
+      <div class="pair">
+        <section><h2>By payment method</h2>${table([['Currency'], ['Method'], ['Amount', 1]], payments.map(row => [row.currency, row.method, money(row.amount)]))}</section>
+        <section><h2>By month</h2>${table([['Month'], ['Currency'], ['Receipts', 1], ['Total', 1], ['VAT', 1]], months.map(row => [monthName(row.month), row.currency, row.receipts, money(row.total), money(row.tax)]))}</section>
+      </div>
+      ${flaggedCount ? `<h2>Receipts flagged by ZIMRA (${flaggedCount})</h2>
+        <p class="sub">Accepted by ZIMRA but with validation errors. Red errors need attention.${flaggedCount > flagged.length ? ` Showing the first ${flagged.length}; the CSV has them all.` : ''}</p>
+        ${table([['Date'], ['Branch'], ['Invoice'], ['Global #', 1], ['Errors']], flagged.map(row => ({ style: row.red ? 'red' : '', cells: [row.date, row.branch, row.invoice_no, row.global_no, row.errors] })))}` : ''}`;
+  }
+
+  function renderDevices(data) {
+    const missing = data.missing_branches;
+    $('#missing').hidden = !missing.length;
+    $('#missing').innerHTML = `<strong>Not in these totals:</strong> ${missing.map(escapeHtml).join(', ')}. No fiscal receipts have arrived from ${missing.length === 1 ? 'this branch' : 'these branches'} yet.`;
+    $('#devices').innerHTML = data.devices.length
+      ? table([['Branch'], ['Device'], ['Taxpayer'], ['Last upload']], data.devices.map(device => [device.branch, device.device_id, device.taxpayer_name, device.last_upload_at ? new Date(device.last_upload_at).toLocaleString() : 'Never']))
+      : '<p class="notice">No branch has sent fiscal receipts yet. Update POSViewer at the branch and enter its Branch key from Settings.</p>';
+    const now = Date.now();
+    document.querySelectorAll('#devices tbody tr').forEach((row, index) => {
+      if (now - new Date(data.devices[index].last_upload_at) > 24 * 3600 * 1000) row.lastElementChild.classList.add('late');
+    });
+  }
+
+  async function load() {
+    const request = ++latest;
+    const params = query();
+    $('#status').textContent = 'Loading...';
+    for (const link of ['#pdf', '#csv']) $(link).setAttribute('aria-disabled', 'true');
+    try {
+      const response = await fetch(`/api/fiscal/report/?${params}`, { cache: 'no-store' });
+      if (!response.ok || response.redirected) throw new Error('Could not load the report. Sign in again and retry.');
+      const data = await response.json();
+      if (request !== latest) return;
+      const branchNames = new Map(data.devices.map(device => [device.branch.toLowerCase(), device.branch]));
+      fill(controls.branch, [['', 'All branches'], ...[...branchNames.values()].map(name => [name, name])], controls.branch.value);
+      const devices = data.devices.filter(device => !controls.branch.value || device.branch.toLowerCase() === controls.branch.value.toLowerCase());
+      fill(controls.device, [['', 'All devices'], ...devices.map(device => [String(device.device_id), `${device.device_id} (${device.branch})`])], controls.device.value);
+      for (const name of ['from', 'to']) fill(controls[name], data.months.map(month => [month, monthName(month)]), controls[name].value || data.months[0]);
+      renderReport(data);
+      renderDevices(data);
+      $('#pdf').href = `/api/fiscal/report/pdf/?${query()}`;
+      $('#csv').href = `/api/fiscal/report/csv/?${query()}`;
+      for (const link of ['#pdf', '#csv']) $(link).setAttribute('aria-disabled', String(!data.report.currencies.length));
+      $('#status').textContent = `${data.scope}, ${data.label}`;
+    } catch (error) {
+      if (request !== latest) return;
+      $('#report').innerHTML = '';
+      $('#status').textContent = error.message;
+    }
+  }
+
+  controls.branch.addEventListener('change', () => { controls.device.value = ''; load(); });
+  controls.device.addEventListener('change', load);
+  controls.from.addEventListener('change', () => { if (controls.to.value < controls.from.value) controls.to.value = controls.from.value; load(); });
+  controls.to.addEventListener('change', () => { if (controls.from.value > controls.to.value) controls.from.value = controls.to.value; load(); });
+  load();
+</script>
+</body>
+</html>

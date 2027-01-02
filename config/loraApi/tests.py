@@ -5065,3 +5065,89 @@ class PosViewerUpdateTests(TestCase):
 		self.assertEqual(self.upload('1.59', b'abc').status_code, 403)
 		self.assertEqual(self.client.post('/api/posviewer/updates/', data=json.dumps({'action': 'update', 'branch': 'WEST'}), content_type='application/json').status_code, 403)
 		self.assertContains(self.client.get('/stock/settings/'), 'POSViewer updates')
+
+
+class FiscalReportTests(TestCase):
+	@classmethod
+	def setUpTestData(cls):
+		from loraApi.models import BranchApiKey
+		from loraApi.views import hash_branch_key
+		cls.admin = get_user_model().objects.create_superuser(username='tax-admin', password='TaxReports4182!')
+		for branch in ['BranchA', 'BranchB', 'BranchC']:
+			BranchHeartbeat.objects.create(branch=branch, last_seen=timezone.now())
+			BranchApiKey.objects.create(branch=branch, key_hash=hash_branch_key(f'key-{branch}'))
+
+	def setUp(self):
+		self.client.force_login(self.admin)
+
+	def receipt(self, global_no, **changes):
+		return {
+			'global_no': global_no, 'date': '2026-11-11T11:56:46.000000', 'invoice_no': f'INV{global_no}', 'fiscal_day_no': 4,
+			'receipt_id': 900 + global_no, 'type': 'FiscalInvoice', 'currency': 'USD', 'total': 11.55, 'device_unknown': False, 'pending': False,
+			'taxes': [{'code': 'A', 'percent': 15.5, 'tax': 1.55, 'sales': 11.55}], 'payments': [{'method': 'Cash', 'amount': 11.55}], 'errors': [], **changes,
+		}
+
+	def upload(self, branch, device_id, receipts, key=None):
+		return self.client.post('/api/fiscal/receipts/', data=json.dumps({
+			'branch': branch, 'device': {'id': device_id, 'taxpayer_name': 'Shop & Co', 'taxpayer_tin': '123'}, 'receipts': receipts,
+		}), content_type='application/json', HTTP_X_LORA_BRANCH_KEY=key or f'key-{branch}')
+
+	def report(self, **query):
+		return self.client.get('/api/fiscal/report/', {'from': '2026-11', 'to': '2026-11', **query}).json()
+
+	def test_totals_match_the_app_for_one_and_all_branches(self):
+		credit = self.receipt(2, type='CreditNote', total=-5, taxes=[{'code': 'A', 'percent': 15.5, 'tax': -0.67, 'sales': -5}], payments=[{'method': 'Cash', 'amount': -5}])
+		flagged = self.receipt(1, currency='ZWG', total=20, taxes=[{'code': 'C', 'percent': None, 'tax': 0, 'sales': 20}], errors=[{'code': 'RCPT020', 'color': 'Red', 'description': 'Bad signature'}])
+		self.assertEqual(self.upload('BranchA', 101, [self.receipt(1), credit]).json()['saved'], 2)
+		self.upload('BranchB', 202, [flagged, self.receipt(3, date='2026-12-01T00:00:00')])
+		data = self.report()
+		usd, zwg = data['report']['currencies']
+		self.assertEqual((usd['invoices'], usd['credit_notes'], float(usd['total']), float(usd['tax'])), (1, 1, 6.55, 0.88))
+		self.assertEqual((zwg['flagged'], float(zwg['total'])), (1, 20))
+		self.assertEqual([(row['currency'], row['code'], row['percent'], float(row['excl'])) for row in data['report']['taxes']], [('USD', 'A', '15.50', 5.67), ('ZWG', 'C', '0.00', 20)])
+		self.assertTrue(data['report']['flagged'][0]['red'])
+		self.assertEqual(data['missing_branches'], ['BranchC'])
+		self.assertEqual([row['currency'] for row in self.report(branch='BranchA')['report']['currencies']], ['USD'])
+		both = self.report(to='2026-12')['report']
+		self.assertEqual(len(both['months']), 3)
+		self.assertEqual([(row['month'], row['currency'], float(row['tax'])) for row in both['month_taxes']], [('2026-11', 'USD', 0.88), ('2026-11', 'ZWG', 0), ('2026-12', 'USD', 1.55)])
+
+	def test_resending_updates_instead_of_duplicating(self):
+		first = self.upload('BranchA', 101, [self.receipt(1, pending=True)]).json()
+		self.assertEqual(self.report()['report']['currencies'][0]['pending'], 1)
+		self.assertEqual(self.upload('BranchA', 101, [self.receipt(1), self.receipt(1)]).json()['sync_token'], first['sync_token'])
+		row = self.report()['report']['currencies'][0]
+		self.assertEqual((row['invoices'], row['pending']), (1, 0))
+
+	def test_receipts_without_a_device_count_once_after_a_device_change(self):
+		self.upload('BranchA', 101, [self.receipt(1, device_unknown=True)])
+		self.upload('BranchA', 103, [self.receipt(1, device_unknown=True), self.receipt(2)])
+		self.assertEqual(self.report()['report']['currencies'][0]['invoices'], 2)
+
+	def test_upload_needs_the_branch_key_and_its_own_device(self):
+		self.assertEqual(self.upload('BranchA', 101, [], key='wrong').status_code, 403)
+		self.assertEqual(self.upload('BranchA', 101, []).status_code, 200)
+		self.assertEqual(self.upload('BranchB', 101, [self.receipt(1)]).status_code, 409)
+		self.assertEqual(self.report()['report']['currencies'], [])
+
+	def test_unreadable_receipts_are_counted_not_fatal(self):
+		bad = [self.receipt(2, date='nope'), self.receipt(3, total='NaN'), {**self.receipt(4), 'global_no': 'x'}, 'text']
+		reply = self.upload('BranchA', 101, [self.receipt(1)] + bad).json()
+		self.assertEqual((reply['saved'], reply['rejected']), (1, 4))
+
+	def test_csv_and_pdf(self):
+		self.upload('BranchA', 101, [self.receipt(1, invoice_no='=1+1'), self.receipt(2, total=-5, errors=[{'code': 'X', 'color': 'Yellow', 'description': '<b> & more'}])])
+		response = self.client.get('/api/fiscal/report/csv/', {'from': '2026-11'})
+		text = b''.join(response.streaming_content).decode('utf-8-sig')
+		self.assertIn('"\'=1+1"', text)
+		self.assertIn('"-5.00"', text)
+		self.assertEqual(len(text.splitlines()), 3)
+		response = self.client.get('/api/fiscal/report/pdf/', {'from': '2026-11'})
+		self.assertTrue(response.content.startswith(b'%PDF'))
+		self.assertEqual(self.client.get('/api/fiscal/report/pdf/', {'from': '2020-01'}).status_code, 200)
+
+	def test_reports_are_for_superusers(self):
+		self.assertEqual(self.client.get('/tax-reports/').status_code, 200)
+		self.client.force_login(get_user_model().objects.create_user(username='clerk3', password='ClerkPass4182!'))
+		for url in ['/tax-reports/', '/api/fiscal/report/', '/api/fiscal/report/csv/', '/api/fiscal/report/pdf/']:
+			self.assertEqual(self.client.get(url).status_code, 302)

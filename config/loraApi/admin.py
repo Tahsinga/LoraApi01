@@ -4,7 +4,7 @@ from django.contrib.admin.actions import delete_selected
 from django.core.exceptions import PermissionDenied
 from django.db.models import Q
 
-from .models import StockTransfer
+from .models import FiscalDevice, StockTransfer
 
 
 @admin.register(StockTransfer)
@@ -126,3 +126,17 @@ class StockTransferAdmin(admin.ModelAdmin):
 		if not request.user.is_superuser or not (is_pending_mini_market or is_pending_yeukai_transfer):
 			raise PermissionDenied
 		super().delete_model(request, obj)
+
+
+@admin.register(FiscalDevice)
+class FiscalDeviceAdmin(admin.ModelAdmin):
+	"""Only the branch can be changed, for a device that first reported under the wrong one."""
+	list_display = ('device_id', 'branch', 'taxpayer_name', 'serial_no', 'last_upload_at')
+	search_fields = ('device_id', 'branch', 'serial_no')
+	readonly_fields = (
+		'device_id', 'sync_token', 'taxpayer_name', 'taxpayer_tin', 'vat_number',
+		'serial_no', 'device_branch_name', 'last_upload_at',
+	)
+
+	def has_add_permission(self, request):
+		return False
