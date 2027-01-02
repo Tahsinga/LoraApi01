@@ -19,6 +19,7 @@ internal sealed class PosViewerUpdater
     private DateTime _lastCheck = DateTime.MinValue;
     private bool _updating;
     private bool _pendingChecked;
+    private bool _refusalLogged;
 
     public static string CurrentVersion
     {
@@ -29,7 +30,7 @@ internal sealed class PosViewerUpdater
         }
     }
 
-    private static string UpdateFolder()
+    internal static string UpdateFolder()
     {
         foreach (var candidate in new[]
                  {
@@ -104,8 +105,14 @@ internal sealed class PosViewerUpdater
             using var response = await client.GetAsync($"{apiBaseUrl}/api/posviewer/branch/update/?{branchQuery}&version={Uri.EscapeDataString(CurrentVersion)}");
             if (!response.IsSuccessStatusCode)
             {
+                if (!_refusalLogged)
+                {
+                    _refusalLogged = true;
+                    log($"WARNING: [UPDATE] Lora refused the update check ({(int)response.StatusCode}), so this PC cannot be updated from the website. Check the Branch key.");
+                }
                 return false;
             }
+            _refusalLogged = false;
             using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
             var root = document.RootElement;
             if (!root.TryGetProperty("install", out var install) || !install.GetBoolean()
@@ -123,7 +130,7 @@ internal sealed class PosViewerUpdater
 
             _updating = true;
             log($"[UPDATE] Lora asked for POSViewer {version}. Downloading...");
-            var installer = await DownloadAsync(client, apiBaseUrl, branchQuery, version, sha256, size, log);
+            var installer = await DownloadAsync(client, apiBaseUrl, branchQuery, $"LoraPOSReturns-Setup-{version}.exe", sha256, size, log);
             await ReportAsync(client, apiBaseUrl, branchQuery, "installing", $"Installing {version}. POSViewer restarts by itself.", 100);
             StartInstaller(installer, version);
             log($"[UPDATE] Installing POSViewer {version}. POSViewer closes now and starts again by itself.");
@@ -145,10 +152,10 @@ internal sealed class PosViewerUpdater
         }
     }
 
-    private static async Task<string> DownloadAsync(HttpClient client, string apiBaseUrl, string branchQuery, string version, string sha256, long size, Action<string> log)
+    internal static async Task<string> DownloadAsync(HttpClient client, string apiBaseUrl, string branchQuery, string fileName, string sha256, long size, Action<string> log)
     {
         var folder = UpdateFolder();
-        var target = Path.Combine(folder, $"LoraPOSReturns-Setup-{version}.exe");
+        var target = Path.Combine(folder, fileName);
         var partial = target + ".download";
         await ReportAsync(client, apiBaseUrl, branchQuery, "downloading", $"Downloading to {folder}", 0);
 
@@ -258,10 +265,12 @@ internal sealed class PosViewerUpdater
         await ReportAsync(client, apiBaseUrl, branchQuery, "failed", $"The installer did not finish; still on {CurrentVersion}. Log on the PC: {logFile}", 0);
     }
 
-    private static async Task ReportAsync(HttpClient client, string apiBaseUrl, string branchQuery, string status, string message, int progress)
+    /// <summary>Returns whether Lora accepted the report.</summary>
+    internal static async Task<bool> ReportAsync(HttpClient client, string apiBaseUrl, string branchQuery, string status, string message, int progress)
     {
         var body = JsonSerializer.Serialize(new { status, message, progress });
         using var content = new StringContent(body, Encoding.UTF8, "application/json");
         using var response = await client.PostAsync($"{apiBaseUrl}/api/posviewer/branch/update/?{branchQuery}", content);
+        return response.IsSuccessStatusCode;
     }
 }

@@ -548,8 +548,10 @@ class SalesReportPrint(models.Model):
 
 
 class PosViewerRelease(models.Model):
-	"""A POSViewer installer uploaded on the Settings page, for branches to update themselves."""
-	version = models.CharField(max_length=30, unique=True)
+	"""An installer uploaded on the Settings page, for branches to update themselves."""
+	# 'posviewer', or 'fiscal' for Lora Fiscalisation (installed at the branch by POSViewer).
+	app = models.CharField(max_length=20, default='posviewer')
+	version = models.CharField(max_length=30)
 	size = models.BigIntegerField(default=0)
 	sha256 = models.CharField(max_length=64, blank=True, default='')
 	received = models.BigIntegerField(default=0)
@@ -559,11 +561,13 @@ class PosViewerRelease(models.Model):
 
 	class Meta:
 		ordering = ['-uploaded_at']
+		constraints = [models.UniqueConstraint(fields=['app', 'version'], name='unique_release_per_app')]
 
 
 class PosViewerBranchUpdate(models.Model):
-	"""Which POSViewer version a branch runs, and an update asked for from the website."""
-	branch = models.CharField(max_length=255, unique=True)
+	"""Which version of an app a branch runs, and an update asked for from the website."""
+	app = models.CharField(max_length=20, default='posviewer')
+	branch = models.CharField(max_length=255)
 	app_version = models.CharField(max_length=30, blank=True, default='')
 	checked_at = models.DateTimeField(null=True, blank=True)
 	update_to = models.CharField(max_length=30, blank=True, default='')
@@ -576,6 +580,7 @@ class PosViewerBranchUpdate(models.Model):
 
 	class Meta:
 		ordering = ['branch']
+		constraints = [models.UniqueConstraint(fields=['app', 'branch'], name='unique_branch_update_per_app')]
 
 
 class FiscalDevice(models.Model):

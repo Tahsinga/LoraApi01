@@ -107,7 +107,7 @@ public sealed class ConnectionForm : Form
 
     private void InitializeComponent()
     {
-        Text = "SQL Connection";
+        Text = $"SQL Connection - POSViewer {PosViewerUpdater.CurrentVersion}";
         StartPosition = FormStartPosition.CenterScreen;
         FormBorderStyle = FormBorderStyle.FixedSingle;
         MaximizeBox = false;

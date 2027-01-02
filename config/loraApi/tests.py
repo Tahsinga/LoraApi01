@@ -5066,6 +5066,47 @@ class PosViewerUpdateTests(TestCase):
 		self.assertEqual(self.client.post('/api/posviewer/updates/', data=json.dumps({'action': 'update', 'branch': 'WEST'}), content_type='application/json').status_code, 403)
 		self.assertContains(self.client.get('/stock/settings/'), 'POSViewer updates')
 
+	def test_fiscal_app_updates_are_separate_from_posviewer(self):
+		import hashlib
+		from loraApi.models import PosViewerBranchUpdate
+		def send(app, name, version, data):
+			return self.client.post(f'/api/posviewer/updates/upload/?app={app}&filename={name}&version={version}&offset=0&size={len(data)}&sha256={hashlib.sha256(data).hexdigest()}', data=data, content_type='application/octet-stream')
+		def ask(version):
+			return self.client.get(f'/api/posviewer/branch/update/?app=fiscal&branch=WEST&version={version}', HTTP_X_LORA_BRANCH_KEY=self.key).json()
+		def press():
+			return self.client.post('/api/posviewer/updates/?app=fiscal', data=json.dumps({'action': 'update', 'branch': 'WEST'}), content_type='application/json').status_code
+		def row():
+			return next(b for b in self.client.get('/api/posviewer/updates/?app=fiscal').json()['branches'] if b['branch'] == 'WEST')
+
+		# the wrong program's installer is refused on either panel
+		self.assertEqual(send('fiscal', 'LoraPOSReturns-Setup-1.60.exe', '1.60', b'pos').status_code, 400)
+		self.assertEqual(send('posviewer', 'LoraPOS-Setup-1.0.13-x64.exe', '1.0.13', b'fiscal').status_code, 400)
+		self.assertEqual(send('other', 'LoraPOS-Setup-1.0.13-x64.exe', '1.0.13', b'fiscal').status_code, 400)
+		# the same version number can exist for both apps
+		self.assertEqual(send('posviewer', 'LoraPOSReturns-Setup-1.0.13.exe', '1.0.13', b'posviewer file').status_code, 200)
+		self.assertEqual(send('fiscal', 'LoraPOS-Setup-1.0.13-x64.exe', '1.0.13', b'fiscal file').status_code, 200)
+
+		# a branch without the app cannot be updated
+		self.assertEqual(press(), 409)
+		self.assertFalse(ask('')['install'])
+		self.assertEqual((press(), row()['app_version']), (409, ''))
+		self.assertFalse(ask('1.0.12')['install'])
+		self.assertEqual(press(), 200)
+		self.assertFalse(self.branch(version='1.0.12')['install'])  # POSViewer itself was not asked to update
+		self.assertTrue(ask('1.0.12')['install'])
+		# a second PC of the branch without the app changes nothing and installs nothing
+		self.assertFalse(ask('')['install'])
+		self.assertEqual(row()['app_version'], '1.0.12')
+		download = self.client.get('/api/posviewer/branch/download/?app=fiscal&branch=WEST', HTTP_X_LORA_BRANCH_KEY=self.key)
+		self.assertEqual(b''.join(download.streaming_content), b'fiscal file')
+		self.assertIn('LoraPOS-Setup-1.0.13-x64.exe', download['Content-Disposition'])
+		download = self.client.get('/api/posviewer/branch/download/?branch=WEST', HTTP_X_LORA_BRANCH_KEY=self.key)
+		self.assertEqual(b''.join(download.streaming_content), b'posviewer file')
+		self.assertFalse(ask('1.0.13')['install'])
+		self.assertEqual((row()['status'], row()['up_to_date']), ('done', True))
+		self.assertEqual(PosViewerBranchUpdate.objects.filter(branch='WEST').count(), 2)
+		self.assertContains(self.client.get('/stock/settings/'), 'Lora Fiscalisation updates')
+
 
 class FiscalReportTests(TestCase):
 	@classmethod

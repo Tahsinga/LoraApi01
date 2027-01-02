@@ -22,6 +22,7 @@ public sealed class BranchSyncDashboardForm : Form
     private readonly Label _statusLabel = new();
     private readonly Button _syncNowButton = new();
     private readonly PosViewerUpdater _updater = new();
+    private readonly FiscalAppUpdater _fiscalUpdater;
     private readonly Button _backButton = new();
     private readonly System.Windows.Forms.Timer _autoPollTimer = new();
     private readonly SemaphoreSlim _syncGate = new(1, 1);
@@ -53,6 +54,7 @@ public sealed class BranchSyncDashboardForm : Form
     public BranchSyncDashboardForm(ConnectionSettings settings, ConnectionForm connectionForm)
     {
         _settings = settings;
+        _fiscalUpdater = new FiscalAppUpdater(settings.FiscalDataFolder ?? string.Empty);
         _connectionForm = connectionForm;
 
         Text = $"Branch Sync Dashboard - POSViewer {PosViewerUpdater.CurrentVersion}";
@@ -232,12 +234,14 @@ public sealed class BranchSyncDashboardForm : Form
             await SyncPosUsersAsync(client, branchName);
             await PrintSalesReportJobsAsync(client, branchName);
             await PublishSalesDaysAsync(client, branchName);
-            if (await _updater.CheckAsync(client, apiBaseUrl, branchName, message => AddSyncLog($"[{DateTime.Now:HH:mm:ss}] {message}")))
+            // Not while it updates Lora Fiscalisation: that needs POSViewer to stay open.
+            if (!_fiscalUpdater.Busy && await _updater.CheckAsync(client, apiBaseUrl, branchName, message => AddSyncLog($"[{DateTime.Now:HH:mm:ss}] {message}")))
             {
                 // The installer waits for POSViewer to close, installs, then starts it again.
                 BeginInvoke(() => TrayApplicationContext.Current?.ExitForUpdate());
                 return;
             }
+            await _fiscalUpdater.CheckAsync(client, apiBaseUrl, branchName, message => AddSyncLog($"[{DateTime.Now:HH:mm:ss}] {message}"));
             
             // Poll for pending deletions specific to this branch
             var branchFilter = $"?branch={Uri.EscapeDataString(branchName)}&live=1";

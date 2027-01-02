@@ -134,9 +134,9 @@
     .button-danger:disabled { opacity:.45; cursor:not-allowed; }
     .button-plain { color:var(--ink); background:#e7ecea; }
     .button-plain:hover { background:#dbe3df; }
-    #upd-dialog { width:min(480px, calc(100vw - 32px)); padding:0; border:0; border-radius:14px; overflow:hidden; box-shadow:0 30px 80px rgba(9,40,38,.35); }
-    #upd-dialog::backdrop { background:rgba(12,32,31,.45); backdrop-filter:blur(3px); }
-    #upd-dialog[open] { animation:upd-pop .22s ease-out; }
+    .upd-dialog { width:min(480px, calc(100vw - 32px)); padding:0; border:0; border-radius:14px; overflow:hidden; box-shadow:0 30px 80px rgba(9,40,38,.35); }
+    .upd-dialog::backdrop { background:rgba(12,32,31,.45); backdrop-filter:blur(3px); }
+    .upd-dialog[open] { animation:upd-pop .22s ease-out; }
     @keyframes upd-pop { from { opacity:0; transform:translateY(14px) scale(.97); } to { opacity:1; transform:none; } }
     .upd-pop-head { position:relative; padding:26px 26px 22px; color:#fff; background:linear-gradient(135deg, #087f78, #075d5a 70%); }
     .upd-pop-icon { display:grid; place-items:center; width:48px; height:48px; margin-bottom:14px; background:rgba(255,255,255,.16); border:1px solid rgba(255,255,255,.3); border-radius:12px; }
@@ -261,6 +261,18 @@
       </div>
       <div id="upd-table"><p class="empty">Loading branches...</p></div>
     </section>
+    <section class="panel upd-panel" id="fiscal-updates">
+      <div class="panel-head"><h2>Lora Fiscalisation updates</h2></div>
+      <div class="upd-upload">
+        <div class="upd-latest" id="fisc-latest">Loading…</div>
+        {% if user.is_superuser %}<input class="upd-file" id="fisc-file" type="file" accept=".exe">
+        <input class="upd-version" id="fisc-version" placeholder="1.0.13" aria-label="Version">
+        <button class="upd-btn coral" id="fisc-upload" type="button">Upload installer</button>{% endif %}
+        <div class="upd-upload-bar prog" id="fisc-upload-bar" hidden><div class="prog-track"><div class="prog-fill" id="fisc-upload-fill" style="width:0%"></div></div><span class="prog-text" id="fisc-upload-text"></span></div>
+        <p class="upd-note" id="fisc-note" role="status">Upload a new LoraPOS-Setup installer, then press Update on a branch. POSViewer at the branch downloads it, waits until no receipt is being sent to ZIMRA, then installs it and opens the app again. Receipts and settings stay as they are.</p>
+      </div>
+      <div id="fisc-table"><p class="empty">Loading branches...</p></div>
+    </section>
   </main>
 
   <dialog id="take-back-dialog" aria-labelledby="take-back-title">
@@ -273,7 +285,7 @@
     </form>
     <div class="dialog-actions"><button type="button" id="take-back-cancel" class="button-plain">Cancel</button><button type="button" id="take-back-confirm" class="button-danger" disabled>Remove them</button></div>
   </dialog>
-  <dialog id="upd-dialog" aria-labelledby="upd-pop-title">
+  <dialog id="upd-dialog" class="upd-dialog" aria-labelledby="upd-pop-title">
     <div class="upd-pop-head">
       <button type="button" class="upd-pop-close" id="upd-pop-x" aria-label="Close">×</button>
       <div class="upd-pop-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg></div>
@@ -295,6 +307,29 @@
       <div id="upd-pop-status" class="upd-pop-status" role="status"></div>
     </div>
     <div class="upd-pop-actions"><button type="button" id="upd-pop-cancel" class="button-plain">Not now</button><button type="button" id="upd-pop-go" class="upd-go">Update now</button></div>
+  </dialog>
+  <dialog id="fisc-dialog" class="upd-dialog" aria-labelledby="fisc-pop-title">
+    <div class="upd-pop-head">
+      <button type="button" class="upd-pop-close" id="fisc-pop-x" aria-label="Close">×</button>
+      <div class="upd-pop-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg></div>
+      <p>Lora Fiscalisation update</p>
+      <h3 id="fisc-pop-title">Update branch</h3>
+    </div>
+    <div class="upd-pop-body">
+      <div class="upd-versions">
+        <div><span>Running now</span><strong id="fisc-pop-from">—</strong></div>
+        <span class="upd-arrow">→</span>
+        <div class="new"><span>Will install</span><strong id="fisc-pop-to">—</strong></div>
+      </div>
+      <ul class="upd-steps">
+        <li><b>1</b><span>POSViewer at the branch downloads the installer (within a minute).</span></li>
+        <li><b>2</b><span>It waits until no receipt is being sent to ZIMRA, then closes Lora Fiscalisation, installs and opens it again.</span></li>
+        <li><b>3</b><span>You see the progress here on this page.</span></li>
+      </ul>
+      <p class="upd-safe">✓ Invoices made during the update wait, and are fiscalised when the app opens again.</p>
+      <div id="fisc-pop-status" class="upd-pop-status" role="status"></div>
+    </div>
+    <div class="upd-pop-actions"><button type="button" id="fisc-pop-cancel" class="button-plain">Not now</button><button type="button" id="fisc-pop-go" class="upd-go">Update now</button></div>
   </dialog>
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 </div>
@@ -547,10 +582,10 @@
 </script>
 {% include 'loraApi/_bandwidth_meter.html' %}
 <script>
-  (() => {
+  function updatePanel(prefix, app, example) {
     const csrf = document.querySelector('[name=csrfmiddlewaretoken]').value;
     const isAdmin = {{ user.is_superuser|yesno:"true,false" }};
-    const el = id => document.getElementById(id);
+    const el = id => document.getElementById(`${prefix}-${id}`);
     const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#039;'}[c]));
     const ago = value => {
       if (!value) return 'never';
@@ -575,11 +610,24 @@
 
     function render() {
       const latest = data.latest;
-      el('upd-latest').innerHTML = latest
+      el('latest').innerHTML = latest
         ? `<strong>Latest: ${esc(latest.version)}</strong>Uploaded ${esc(ago(latest.uploaded_at))} by ${esc(latest.uploaded_by || '?')} · ${(latest.size / 1048576).toFixed(1)} MB`
         : '<strong>No installer uploaded yet</strong>Upload one to start updating branches.';
-      if (!data.branches.length) { el('upd-table').innerHTML = '<p class="empty">No branches yet.</p>'; return; }
-      el('upd-table').innerHTML = `<table class="upd-table"><thead><tr><th>Branch</th><th>Running</th><th>Last seen</th><th>Update progress</th><th></th></tr></thead><tbody>${data.branches.map(b => {
+      let shown = data.branches;
+      let others = '';
+      if (app === 'fiscal') {
+        // Not every branch has Lora Fiscalisation: list only those where POSViewer found it.
+        const names = rows => rows.map(b => esc(b.branch)).join(', ');
+        const missing = data.branches.filter(b => !b.app_version && b.checked_at);
+        const unknown = data.branches.filter(b => !b.app_version && !b.checked_at);
+        shown = data.branches.filter(b => b.app_version);
+        others = (shown.length ? '' : '<p class="empty">No branch has reported Lora Fiscalisation yet.</p>')
+          + (missing.length ? `<p class="key-help"><strong>Not installed:</strong> ${names(missing)}</p>` : '')
+          + (unknown.length ? `<p class="key-help"><strong>Not checked yet</strong> (update POSViewer to 1.61 or newer there first): ${names(unknown)}</p>` : '');
+      }
+      if (app === 'fiscal' && !shown.length) { el('table').innerHTML = others; return; }
+      if (!data.branches.length) { el('table').innerHTML = '<p class="empty">No branches yet.</p>'; return; }
+      el('table').innerHTML = `<table class="upd-table"><thead><tr><th>Branch</th><th>Running</th><th>Last seen</th><th>Update progress</th><th></th></tr></thead><tbody>${shown.map(b => {
         const busy = ['requested', 'downloading', 'installing'].includes(b.status);
         const version = b.app_version ? `<span class="ver ${b.up_to_date ? 'ok' : latest ? 'old' : ''}">${esc(b.app_version)}</span>` : '<span class="ver" title="Versions older than 1.58 do not report it">older / unknown</span>';
         let action = '';
@@ -591,65 +639,65 @@
           else if (b.up_to_date) action = '<span class="ver ok">Up to date</span>';
         }
         return `<tr><td><strong>${esc(b.branch)}</strong></td><td>${version}</td><td>${esc(ago(b.checked_at))}</td><td>${progress(b)}</td><td class="act">${action}</td></tr>`;
-      }).join('')}</tbody></table>`;
+      }).join('')}</tbody></table>${others}`;
     }
 
     async function load() {
       clearTimeout(timer);
       try {
-        const response = await fetch(`/api/posviewer/updates/?_=${Date.now()}`, { cache:'no-store' });
+        const response = await fetch(`/api/posviewer/updates/?app=${app}&_=${Date.now()}`, { cache:'no-store' });
         data = await response.json();
         if (!response.ok) throw new Error(data.message || 'Updates could not be loaded.');
         render();
       } catch (error) {
-        el('upd-latest').textContent = error.message;
+        el('latest').textContent = error.message;
       }
       const busy = data && data.branches.some(b => ['requested', 'downloading', 'installing'].includes(b.status));
       timer = setTimeout(load, busy ? 3000 : 20000);
     }
 
     async function post(body) {
-      const response = await fetch('/api/posviewer/updates/', { method:'POST', headers:{ 'Content-Type':'application/json', 'X-CSRFToken':csrf }, body:JSON.stringify(body) });
+      const response = await fetch(`/api/posviewer/updates/?app=${app}`, { method:'POST', headers:{ 'Content-Type':'application/json', 'X-CSRFToken':csrf }, body:JSON.stringify(body) });
       const result = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(result.message || 'That did not work.');
       return result;
     }
 
     let popupBranch = '';
-    const popup = el('upd-dialog');
+    const popup = el('dialog');
     function openUpdatePopup(branch) {
       const row = data.branches.find(b => b.branch === branch) || {};
       popupBranch = branch;
-      el('upd-pop-title').textContent = `Update ${branch}`;
-      el('upd-pop-from').textContent = row.app_version || 'older';
-      el('upd-pop-to').textContent = data.latest.version;
-      el('upd-pop-status').textContent = '';
-      el('upd-pop-go').disabled = false;
-      el('upd-pop-go').textContent = 'Update now';
+      el('pop-title').textContent = `Update ${branch}`;
+      el('pop-from').textContent = row.app_version || 'older';
+      el('pop-to').textContent = data.latest.version;
+      el('pop-status').textContent = '';
+      el('pop-go').disabled = false;
+      el('pop-go').textContent = 'Update now';
       popup.showModal();
-      el('upd-pop-go').focus();
+      el('pop-go').focus();
     }
     const closePopup = () => popup.close();
-    el('upd-pop-x').addEventListener('click', closePopup);
-    el('upd-pop-cancel').addEventListener('click', closePopup);
+    el('pop-x').addEventListener('click', closePopup);
+    el('pop-cancel').addEventListener('click', closePopup);
     popup.addEventListener('click', event => { if (event.target === popup) closePopup(); });
-    el('upd-pop-go').addEventListener('click', async () => {
-      el('upd-pop-go').disabled = true;
-      el('upd-pop-go').textContent = 'Sending…';
+    el('pop-go').addEventListener('click', async () => {
+      el('pop-go').disabled = true;
+      el('pop-go').textContent = 'Sending…';
       try {
         await post({ action: 'update', branch: popupBranch });
-        el('upd-note').className = 'upd-note';
-        el('upd-note').textContent = `Update sent to ${popupBranch}. Watch the progress below.`;
+        el('note').className = 'upd-note';
+        el('note').textContent = `Update sent to ${popupBranch}. Watch the progress below.`;
         popup.close();
         load();
       } catch (error) {
-        el('upd-pop-status').textContent = error.message;
-        el('upd-pop-go').disabled = false;
-        el('upd-pop-go').textContent = 'Try again';
+        el('pop-status').textContent = error.message;
+        el('pop-go').disabled = false;
+        el('pop-go').textContent = 'Try again';
       }
     });
 
-    el('upd-table').addEventListener('click', async event => {
+    el('table').addEventListener('click', async event => {
       const update = event.target.closest('[data-update]');
       const cancel = event.target.closest('[data-cancel]');
       const button = update || cancel;
@@ -658,41 +706,41 @@
       button.disabled = true;
       try {
         await post({ action: update ? 'update' : 'cancel', branch: button.dataset.update || button.dataset.cancel });
-        el('upd-note').className = 'upd-note';
+        el('note').className = 'upd-note';
       } catch (error) {
-        el('upd-note').className = 'upd-note error';
-        el('upd-note').textContent = error.message;
+        el('note').className = 'upd-note error';
+        el('note').textContent = error.message;
       }
       load();
     });
 
     if (isAdmin) {
-      el('upd-file').addEventListener('change', () => {
-        const match = /(\d+(?:\.\d+)+)/.exec(el('upd-file').files[0]?.name || '');
-        if (match) el('upd-version').value = match[1];
+      el('file').addEventListener('change', () => {
+        const match = /(\d+(?:\.\d+)+)/.exec(el('file').files[0]?.name || '');
+        if (match) el('version').value = match[1];
       });
-      el('upd-upload').addEventListener('click', async () => {
-        const file = el('upd-file').files[0];
-        const version = el('upd-version').value.trim();
-        const note = el('upd-note');
+      el('upload').addEventListener('click', async () => {
+        const file = el('file').files[0];
+        const version = el('version').value.trim();
+        const note = el('note');
         note.className = 'upd-note';
         if (!file) { note.className = 'upd-note error'; note.textContent = 'Choose the installer file first.'; return; }
-        if (!/^\d+(\.\d+)+$/.test(version)) { note.className = 'upd-note error'; note.textContent = 'Enter the version, for example 1.59.'; return; }
-        el('upd-upload').disabled = true;
+        if (!/^\d+(\.\d+)+$/.test(version)) { note.className = 'upd-note error'; note.textContent = `Enter the version, for example ${example}.`; return; }
+        el('upload').disabled = true;
         try {
           note.textContent = 'Checking the file…';
           const digest = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', await file.arrayBuffer()))).map(b => b.toString(16).padStart(2, '0')).join('');
           const size = data.chunk_size;
           const showUpload = percent => {
             uploading = { version, percent };
-            el('upd-upload-bar').hidden = false;
-            el('upd-upload-fill').style.width = `${percent}%`;
-            el('upd-upload-text').innerHTML = `<strong>Uploading ${esc(version)} · ${percent}%</strong> · when it reaches 100% each branch gets its own Update button and progress bar`;
+            el('upload-bar').hidden = false;
+            el('upload-fill').style.width = `${percent}%`;
+            el('upload-text').innerHTML = `<strong>Uploading ${esc(version)} · ${percent}%</strong> · when it reaches 100% each branch gets its own Update button and progress bar`;
             render();
           };
           showUpload(0);
           for (let offset = 0; offset < file.size; offset += size) {
-            const params = new URLSearchParams({ version, offset, size: file.size, sha256: digest });
+            const params = new URLSearchParams({ app, filename: file.name, version, offset, size: file.size, sha256: digest });
             const response = await fetch(`/api/posviewer/updates/upload/?${params}`, { method:'POST', headers:{ 'X-CSRFToken':csrf, 'Content-Type':'application/octet-stream' }, body:file.slice(offset, offset + size) });
             const result = await response.json().catch(() => ({}));
             if (!response.ok) throw new Error(result.message || 'Upload failed.');
@@ -700,22 +748,24 @@
           }
           note.textContent = `${version} uploaded. Press Update on a branch to install it there.`;
           uploading = null;
-          el('upd-upload-bar').hidden = true;
-          el('upd-file').value = '';
+          el('upload-bar').hidden = true;
+          el('file').value = '';
           load();
         } catch (error) {
           note.className = 'upd-note error';
           note.textContent = error.message;
           uploading = null;
-          el('upd-upload-bar').hidden = true;
+          el('upload-bar').hidden = true;
           render();
         } finally {
-          el('upd-upload').disabled = false;
+          el('upload').disabled = false;
         }
       });
     }
     load();
-  })();
+  }
+  updatePanel('upd', 'posviewer', '1.59');
+  updatePanel('fisc', 'fiscal', '1.0.13');
 </script>
 </body>
 </html>

@@ -7204,12 +7204,26 @@ def product_sales_api(request):
 
 
 # --------------------------------------------------------------------------
-# POSViewer updates: upload an installer here, then update branches one by one.
+# App updates: upload an installer here, then update branches one by one.
+# POSViewer updates itself, and also installs Lora Fiscalisation updates (?app=fiscal).
 # --------------------------------------------------------------------------
 
 POSVIEWER_UPLOAD_CHUNK = 512 * 1024  # stays under nginx's default 1 MB request limit
 POSVIEWER_MAX_INSTALLER = 300 * 1024 * 1024
 POSVIEWER_UPDATE_STATUSES = ('requested', 'downloading', 'installing', 'done', 'failed')
+UPDATE_APPS = {
+    'posviewer': {'name': 'POSViewer', 'installer': 'LoraPOSReturns-Setup-{}.exe', 'example': '1.59'},
+    'fiscal': {'name': 'Lora Fiscalisation', 'installer': 'LoraPOS-Setup-{}-x64.exe', 'example': '1.0.13'},
+}
+
+
+def update_app(request):
+    """Which app a request is about. Branches from before Lora Fiscalisation updates send none."""
+    return request.GET.get('app') or 'posviewer'
+
+
+def unknown_update_app():
+    return JsonResponse({'status': 'error', 'message': 'Unknown app.'}, status=400)
 
 
 def posviewer_updates_dir():
@@ -7228,11 +7242,11 @@ def posviewer_version_key(value):
 
 
 def posviewer_installer_path(release):
-    return posviewer_updates_dir() / f'LoraPOSReturns-Setup-{release.version}.exe'
+    return posviewer_updates_dir() / UPDATE_APPS[release.app]['installer'].format(release.version)
 
 
-def latest_posviewer_release():
-    releases = [release for release in PosViewerRelease.objects.filter(is_complete=True) if posviewer_version_key(release.version)]
+def latest_posviewer_release(app='posviewer'):
+    releases = [release for release in PosViewerRelease.objects.filter(app=app, is_complete=True) if posviewer_version_key(release.version)]
     return max(releases, key=lambda release: posviewer_version_key(release.version), default=None)
 
 
@@ -7247,10 +7261,13 @@ def posviewer_release_payload(release):
 @csrf_exempt
 def posviewer_updates_api(request):
     """Settings page: the latest installer, each branch's version and update progress."""
+    app = update_app(request)
+    if app not in UPDATE_APPS:
+        return unknown_update_app()
     if request.method == 'GET':
-        latest = latest_posviewer_release()
+        latest = latest_posviewer_release(app)
         hidden = hidden_main_stock_branches()
-        states = {row.branch.casefold(): row for row in PosViewerBranchUpdate.objects.all()}
+        states = {row.branch.casefold(): row for row in PosViewerBranchUpdate.objects.filter(app=app)}
         branches = []
         for name in sorted({name for name in known_branch_names() if name.strip().lower() not in hidden}, key=str.casefold):
             row = states.get(name.casefold())
@@ -7285,16 +7302,18 @@ def posviewer_updates_api(request):
     if branch.casefold() not in known:
         return JsonResponse({'status': 'error', 'message': 'Unknown branch.'}, status=404)
     branch = known[branch.casefold()]
-    row = PosViewerBranchUpdate.objects.filter(branch__iexact=branch).first() or PosViewerBranchUpdate(branch=branch)
+    row = PosViewerBranchUpdate.objects.filter(app=app, branch__iexact=branch).first() or PosViewerBranchUpdate(app=app, branch=branch)
     if action == 'cancel':
         if row.status in ('downloading', 'installing'):
             return JsonResponse({'status': 'error', 'message': 'The branch is already installing it.'}, status=409)
         row.update_to, row.status, row.message, row.status_at = '', '', 'Cancelled on the website.', timezone.now()
         row.save()
         return JsonResponse({'status': 'ok'})
-    latest = latest_posviewer_release()
+    latest = latest_posviewer_release(app)
     if latest is None:
         return JsonResponse({'status': 'error', 'message': 'Upload an installer first.'}, status=400)
+    if app == 'fiscal' and not row.app_version:
+        return JsonResponse({'status': 'error', 'message': f'Lora Fiscalisation was not found at {branch}. It needs POSViewer 1.61 or newer on the same PC and Windows user.'}, status=409)
     if row.app_version and posviewer_version_key(row.app_version) >= posviewer_version_key(latest.version):
         return JsonResponse({'status': 'error', 'message': f'{branch} already runs {row.app_version}.'}, status=409)
     row.update_to = latest.version
@@ -7315,14 +7334,20 @@ def posviewer_upload_api(request):
         return JsonResponse({'status': 'error', 'message': 'Use POST method'}, status=405)
     if not request.user.is_superuser:
         return JsonResponse({'status': 'error', 'message': 'Only an administrator can upload an installer.'}, status=403)
+    app = update_app(request)
+    if app not in UPDATE_APPS:
+        return unknown_update_app()
     version = str(request.GET.get('version', '')).strip()
     if not posviewer_version_key(version) or len(version) > 30:
-        return JsonResponse({'status': 'error', 'message': 'The version must look like 1.59.'}, status=400)
+        return JsonResponse({'status': 'error', 'message': f"The version must look like {UPDATE_APPS[app]['example']}."}, status=400)
     try:
         offset = int(request.GET.get('offset', ''))
         size = int(request.GET.get('size', ''))
     except ValueError:
         return JsonResponse({'status': 'error', 'message': 'Offset and size are required.'}, status=400)
+    filename = request.GET.get('filename')
+    if filename and not filename.lower().startswith(UPDATE_APPS[app]['installer'].split('{')[0].lower()):
+        return JsonResponse({'status': 'error', 'message': f"{filename[:100]} is not a {UPDATE_APPS[app]['name']} installer. Its name starts with {UPDATE_APPS[app]['installer'].split('{')[0]}"}, status=400)
     sha256 = str(request.GET.get('sha256', '')).strip().lower()
     if not 0 < size <= POSVIEWER_MAX_INSTALLER or len(sha256) != 64 or any(c not in '0123456789abcdef' for c in sha256):
         return JsonResponse({'status': 'error', 'message': 'The installer size or checksum is not valid.'}, status=400)
@@ -7330,7 +7355,7 @@ def posviewer_upload_api(request):
     if len(chunk) > POSVIEWER_UPLOAD_CHUNK or offset < 0 or offset + len(chunk) > size:
         return JsonResponse({'status': 'error', 'message': 'That piece does not fit.'}, status=400)
 
-    release, created = PosViewerRelease.objects.get_or_create(version=version, defaults={'size': size, 'sha256': sha256})
+    release, created = PosViewerRelease.objects.get_or_create(app=app, version=version, defaults={'size': size, 'sha256': sha256})
     if offset == 0:
         # (Re)start this version's upload.
         release.size, release.sha256, release.received, release.is_complete = size, sha256, 0, False
@@ -7364,26 +7389,32 @@ def posviewer_branch_row(request):
     denied = branch_key_error(request, branch)
     if denied:
         return None, denied
-    row = PosViewerBranchUpdate.objects.filter(branch__iexact=branch).first() or PosViewerBranchUpdate(branch=branch)
+    app = update_app(request)
+    if app not in UPDATE_APPS:
+        return None, unknown_update_app()
+    row = PosViewerBranchUpdate.objects.filter(app=app, branch__iexact=branch).first() or PosViewerBranchUpdate(app=app, branch=branch)
     return row, None
 
 
 @csrf_exempt
 def branch_posviewer_update(request):
-    """POSViewer asks for updates (GET, with its own version) and reports progress (POST)."""
+    """POSViewer asks for updates (GET, with the version on that PC) and reports progress (POST)."""
     row, denied = posviewer_branch_row(request)
     if denied:
         return denied
     now = timezone.now()
     if request.method == 'GET':
         version = str(request.GET.get('version', '')).strip()[:30]
+        if row.app == 'fiscal' and not version and row.app_version:
+            # Another PC of this branch, without Lora Fiscalisation: nothing to install or report there.
+            return JsonResponse({'status': 'ok', 'latest': None, 'install': False})
         row.app_version = version or row.app_version
         row.checked_at = now
         if row.update_to and posviewer_version_key(row.app_version) >= posviewer_version_key(row.update_to):
             row.status, row.message, row.status_at, row.progress = 'done', f'Now running {row.app_version}.', now, 100
             row.update_to = ''
         row.save()
-        latest = latest_posviewer_release()
+        latest = latest_posviewer_release(row.app)
         install = bool(row.update_to and row.status in ('requested', 'downloading', 'installing') and latest)
         response = JsonResponse({'status': 'ok', 'latest': posviewer_release_payload(latest), 'install': install})
         response['Cache-Control'] = 'no-store'
@@ -7418,7 +7449,7 @@ def branch_posviewer_download(request):
         return denied
     if request.method != 'GET':
         return JsonResponse({'status': 'error', 'message': 'Use GET method'}, status=405)
-    latest = latest_posviewer_release()
+    latest = latest_posviewer_release(row.app)
     if latest is None or not posviewer_installer_path(latest).exists():
         return JsonResponse({'status': 'error', 'message': 'No installer uploaded.'}, status=404)
     response = FileResponse(open(posviewer_installer_path(latest), 'rb'), as_attachment=True, filename=posviewer_installer_path(latest).name)

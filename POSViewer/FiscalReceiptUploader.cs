@@ -77,7 +77,7 @@ public sealed class FiscalReceiptUploader
         return reply.SyncToken;
     }
 
-    private static string FindDataFolder()
+    internal static string FindDataFolder()
     {
         var roaming = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
         var current = Path.Combine(roaming, "LoraPOS", "LoraPOS");
@@ -131,9 +131,9 @@ public sealed class FiscalReceiptUploader
     /// old file open, even for shared reading. That would fail a receipt ZIMRA already accepted.
     /// Reading through a temporary second name (a hard link) leaves the real name free.
     /// </summary>
-    private static byte[] ReadWithoutBlocking(string path)
+    internal static byte[] ReadWithoutBlocking(string path, string linkSuffix = ".lora-read")
     {
-        var link = $"{path}.lora-read";
+        var link = path + linkSuffix;
         File.Delete(link);
         if (!CreateHardLink(link, path, IntPtr.Zero))
         {
