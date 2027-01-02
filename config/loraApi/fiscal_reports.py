@@ -13,7 +13,7 @@ from decimal import Decimal, InvalidOperation
 
 from django.contrib.auth.decorators import user_passes_test
 from django.db import transaction
-from django.db.models import Min
+from django.db.models import Min, Q
 from django.http import HttpResponse, JsonResponse, StreamingHttpResponse
 from django.shortcuts import render
 from django.utils import timezone
@@ -26,6 +26,7 @@ from .views import branch_key_error, is_admin, pos_branch_names, retry_on_databa
 MAX_UPLOAD_RECEIPTS = 1000
 MAX_FLAGGED_SHOWN = 200
 MAX_PDF_RECEIPTS = 3000
+RECEIPTS_PER_PAGE = 50
 ZERO = Decimal('0')
 
 
@@ -212,12 +213,25 @@ class ReportFilter:
             devices = devices.filter(device_id=self.device_id)
         self.devices = {device.pk: device for device in devices}
 
+    def all_months(self):
+        return FiscalReceipt.objects.filter(device__in=list(self.devices))
+
     def receipts(self):
-        return FiscalReceipt.objects.filter(
-            device__in=list(self.devices),
+        return self.all_months().filter(
             receipt_date__gte=_start(self.first),
             receipt_date__lt=_start(_next_month(self.last)),
         ).order_by('receipt_date', 'global_no', 'pk')
+
+    def found(self, query):
+        """The chosen receipts, narrowed to an invoice or global number typed in the search box."""
+        text = str(query.get('q', '')).strip()[:100]
+        receipts = self.receipts()
+        if not text:
+            return receipts
+        match = Q(invoice_no__icontains=text)
+        if text.isdecimal() and len(text) < 19:
+            match |= Q(global_no=int(text))
+        return receipts.filter(match)
 
     @property
     def label(self):
@@ -239,8 +253,21 @@ class ReportFilter:
         return f'Fiscal_Report_{safe}_{self.first:%Y-%m}_to_{self.last:%Y-%m}.{extension}'
 
 
+def is_invalid(errors):
+    """ZIMRA treats a receipt with a red error as invalid; other colours are warnings."""
+    return any(error['color'].lower() == 'red' for error in errors)
+
+
+# The lists of receipts that need a look, by the name used in ?status=.
+RECEIPT_LISTS = {
+    'invalid': lambda errors, pending: is_invalid(errors),
+    'flagged': lambda errors, pending: bool(errors),
+    'waiting': lambda errors, pending: pending,
+}
+
+
 def _totals():
-    return {'invoices': 0, 'credit_notes': 0, 'flagged': 0, 'pending': 0, 'total': ZERO, 'tax': ZERO}
+    return {'invoices': 0, 'credit_notes': 0, 'invalid': 0, 'flagged': 0, 'pending': 0, 'total': ZERO, 'tax': ZERO}
 
 
 def build_report(report_filter):
@@ -269,6 +296,7 @@ def build_report(report_filter):
             receipt_tax += amount
         for group in (by_currency[currency], by_branch[(device_pk, currency)]):
             group['credit_notes' if kind == 'CreditNote' else 'invoices'] += 1
+            group['invalid'] += is_invalid(errors)
             group['flagged'] += bool(errors)
             group['pending'] += pending
             group['total'] += total
@@ -287,7 +315,6 @@ def build_report(report_filter):
                     'date': when.strftime('%Y-%m-%d %H:%M'),
                     'invoice_no': invoice_no,
                     'global_no': global_no,
-                    'red': any(error['color'].lower() == 'red' for error in errors),
                     'errors': '; '.join(f"{error['code']} {error['description']}" for error in errors),
                 })
 
@@ -335,6 +362,8 @@ def tax_report_api(request):
     while month <= this_month:
         months.append(month.strftime('%Y-%m'))
         month = _next_month(month)
+    report = build_report(report_filter)
+    del report['flagged'], report['flagged_count']  # the page lists these with tax_report_receipts
     return JsonResponse({
         'status': 'ok',
         'label': report_filter.label,
@@ -350,7 +379,60 @@ def tax_report_api(request):
             for device in devices
         ],
         'missing_branches': [name for name in pos_branch_names() if name.lower() not in reporting],
-        'report': build_report(report_filter),
+        'report': report,
+    })
+
+
+@user_passes_test(is_admin, login_url='/login/')
+def tax_report_receipts(request):
+    """One page of the receipts that are invalid, flagged or waiting, newest first."""
+    status = request.GET.get('status') or 'invalid'
+    if status not in RECEIPT_LISTS:
+        return JsonResponse({'status': 'error', 'message': 'Unknown list.'}, status=400)
+    report_filter = ReportFilter(request.GET)
+    chosen = report_filter.found(request.GET)
+    matches = {name: [] for name in RECEIPT_LISTS}
+    # A JSON colour cannot be looked up the same way on every database, so it is read here.
+    for pk, errors, pending in chosen.exclude(errors=[], pending=False).values_list('pk', 'errors', 'pending'):
+        for name, belongs in RECEIPT_LISTS.items():
+            if belongs(errors, pending):
+                matches[name].append(pk)
+    found = matches[status][::-1]
+    pages = max(1, -(-len(found) // RECEIPTS_PER_PAGE))
+    page = str(request.GET.get('page', ''))
+    page = min(max(int(page), 1), pages) if page.isdecimal() and len(page) < 9 else 1
+    wanted = found[(page - 1) * RECEIPTS_PER_PAGE:page * RECEIPTS_PER_PAGE]
+    receipts = FiscalReceipt.objects.in_bulk(wanted)
+    first, end = _start(report_filter.first), _start(_next_month(report_filter.last))
+    other_months = sum(
+        is_invalid(errors) for errors in
+        report_filter.all_months().exclude(errors=[]).filter(Q(receipt_date__lt=first) | Q(receipt_date__gte=end)).values_list('errors', flat=True)
+    )
+    return JsonResponse({
+        'status': 'ok',
+        'counts': {name: len(rows) for name, rows in matches.items()},
+        'invalid_other_months': other_months,
+        'page': page,
+        'pages': pages,
+        'receipts': [
+            {
+                'branch': report_filter.devices[receipt.device_id].branch,
+                'device_id': report_filter.devices[receipt.device_id].device_id,
+                'date': receipt.receipt_date.strftime('%Y-%m-%d %H:%M'),
+                'invoice_no': receipt.invoice_no,
+                'global_no': receipt.global_no,
+                'fiscal_day_no': receipt.fiscal_day_no,
+                'receipt_id': receipt.receipt_id,
+                'type': receipt.receipt_type,
+                'currency': receipt.currency,
+                'total': receipt.total,
+                'tax': sum((Decimal(tax['tax']) for tax in receipt.taxes), ZERO),
+                'pending': receipt.pending,
+                'invalid': is_invalid(receipt.errors),
+                'errors': receipt.errors,
+            }
+            for receipt in (receipts[pk] for pk in wanted if pk in receipts)
+        ],
     })
 
 
@@ -368,15 +450,18 @@ def _cell(value):
 @user_passes_test(is_admin, login_url='/login/')
 def tax_report_csv(request):
     report_filter = ReportFilter(request.GET)
+    belongs = RECEIPT_LISTS.get(request.GET.get('status'))
 
     def rows():
         writer = csv.writer(_Echo(), quoting=csv.QUOTE_ALL)
         # UTF-8 BOM so Excel opens it with the right encoding.
         yield '\ufeff' + writer.writerow([
             'Branch', 'Device ID', 'Date', 'Invoice No', 'Receipt Global No', 'Fiscal Day', 'Type', 'Currency', 'Receipt Total',
-            'Tax Code', 'Tax %', 'Tax Amount', 'Sales Incl Tax', 'Payments', 'ZIMRA Receipt ID', 'Validation Errors', 'Waiting for ZIMRA',
+            'Tax Code', 'Tax %', 'Tax Amount', 'Sales Incl Tax', 'Payments', 'ZIMRA Receipt ID', 'Validation Errors', 'Waiting for ZIMRA', 'Invalid at ZIMRA',
         ])
-        for receipt in report_filter.receipts().iterator(chunk_size=2000):
+        for receipt in report_filter.found(request.GET).iterator(chunk_size=2000):
+            if belongs and not belongs(receipt.errors, receipt.pending):
+                continue
             device = report_filter.devices[receipt.device_id]
             payments = defaultdict(lambda: ZERO)
             for payment in receipt.payments:
@@ -391,10 +476,11 @@ def tax_report_csv(request):
                     _cell(receipt.receipt_type), _cell(receipt.currency), f'{receipt.total:.2f}', _cell(tax['code']),
                     f"{Decimal(tax['percent']):.2f}", f"{Decimal(tax['tax']):.2f}", f"{Decimal(tax['sales']):.2f}",
                     _cell(paid), receipt.receipt_id, _cell(errors), 'Yes' if receipt.pending else '',
+                    'Yes' if is_invalid(receipt.errors) else '',
                 ])
 
     response = StreamingHttpResponse(rows(), content_type='text/csv; charset=utf-8')
-    response['Content-Disposition'] = f'attachment; filename="{report_filter.file_name("csv")}"'
+    response['Content-Disposition'] = f'attachment; filename="{request.GET['status'].title() + '_' if belongs else ''}{report_filter.file_name("csv")}"'
     return response
 
 
@@ -442,10 +528,10 @@ def tax_report_pdf(request):
         return [Paragraph(escape(heading), title), flowable]
 
     story = [Spacer(1, 2)]
-    story += table('Summary', ['Currency', 'Invoices', 'Credit notes', 'Flagged', 'Net sales', 'VAT'], [
-        [row['currency'], str(row['invoices']), str(row['credit_notes']), str(row['flagged']), money(row['total']), money(row['tax'])]
+    story += table('Summary', ['Currency', 'Invoices', 'Credit notes', 'Invalid', 'Flagged', 'Net sales', 'VAT'], [
+        [row['currency'], str(row['invoices']), str(row['credit_notes']), str(row['invalid']), str(row['flagged']), money(row['total']), money(row['tax'])]
         for row in report['currencies']
-    ], [2, 2, 2, 2, 3, 3], (1, 2, 3, 4, 5))
+    ], [2, 2, 2, 2, 2, 3, 3], (1, 2, 3, 4, 5, 6))
     if len({row['device_id'] for row in report['branches']}) > 1:
         story += table('By branch', ['Branch', 'Device', 'Currency', 'Invoices', 'Credit notes', 'Net sales', 'VAT'], [
             [row['branch'], str(row['device_id']), row['currency'], str(row['invoices']), str(row['credit_notes']), money(row['total']), money(row['tax'])]

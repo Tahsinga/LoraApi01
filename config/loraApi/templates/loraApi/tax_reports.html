@@ -37,6 +37,21 @@
     tr.total td { font-weight:700; background:#f3f7f4; }
     tr.red td { color:#b23b2a; }
     .late { color:#b23b2a; }
+    button.tile { color:inherit; text-align:left; cursor:pointer; }
+    button.tile:hover, button.tile:focus-visible { border-color:var(--teal); outline:none; }
+    button.button { cursor:pointer; }
+    button.button:disabled { opacity:.45; cursor:default; }
+    .list-bar { display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin:10px 0; }
+    .list-bar .button, .list-bar input { height:38px; }
+    .list-bar .button[aria-pressed=true] { color:#fff; background:var(--teal); border-color:var(--teal); }
+    .list-bar input { width:230px; max-width:100%; padding:0 10px; background:#fbfcfa; border:1px solid #cbd7d2; border-radius:3px; font:14px Poppins,Arial,sans-serif; }
+    .list-bar input:focus { border-color:var(--teal); outline:2px solid #d9efeb; }
+    .reason { display:block; }
+    .reason + .reason { margin-top:5px; }
+    .reason b { font-weight:600; }
+    .badge { display:inline-block; padding:2px 8px; border-radius:999px; font:700 10px Poppins,Arial,sans-serif; text-transform:uppercase; white-space:nowrap; color:#8a5a00; background:#fff1c7; }
+    .badge.invalid { color:#a33229; background:#f7d9d3; }
+    .pager { display:flex; gap:10px; align-items:center; margin-top:10px; font:13px Poppins,Arial,sans-serif; }
     @media (max-width:700px) { main { padding:16px 14px 32px; } }
   </style>
 </head>
@@ -54,6 +69,21 @@
     </div>
     <p id="status" class="status" role="status">Loading...</p>
     <div id="missing" class="notice" hidden></div>
+    <div id="tiles" class="tiles"></div>
+    <section id="problems" hidden>
+      <h2>Receipts to check</h2>
+      <p class="sub">Invalid receipts reached ZIMRA but have a red error. ZIMRA may not let that fiscal day close until they are sorted out.</p>
+      <div class="list-bar">
+        <button class="button" type="button" data-list="invalid" aria-pressed="true">Invalid</button>
+        <button class="button" type="button" data-list="flagged" aria-pressed="false">All flagged</button>
+        <button class="button" type="button" data-list="waiting" aria-pressed="false">Waiting for ZIMRA</button>
+        <input id="search" type="search" placeholder="Invoice or global number" aria-label="Find a receipt by invoice or global number">
+        <a id="list-csv" class="button">Export this list</a>
+      </div>
+      <p id="other-months" class="notice" hidden></p>
+      <div id="receipts" aria-live="polite"></div>
+      <div class="pager" id="pager" hidden><button class="button" type="button" id="prev">Previous</button><span id="page-label"></span><button class="button" type="button" id="next">Next</button></div>
+    </section>
     <div id="report"></div>
     <h2>Branch uploads</h2>
     <p class="sub">When each branch's POSViewer last checked in with its fiscal receipts.</p>
@@ -66,7 +96,12 @@
   const moneyFormat = new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   const money = value => moneyFormat.format(Number(value));
   const monthName = value => new Date(`${value}-01T00:00:00`).toLocaleDateString('en-GB', { month: 'short', year: 'numeric' });
+  const REFRESH_MS = 60000;
+  const list = { status: 'invalid', page: 1, latest: 0, shown: '' };
   let latest = 0;
+  let shown = '';
+  let months = [];
+  let refreshTimer = null;
 
   function escapeHtml(value) {
     return String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
@@ -94,25 +129,27 @@
   }
 
   function renderReport(data) {
-    const { currencies, branches, taxes, payments, months, month_taxes: monthTaxes, flagged, flagged_count: flaggedCount } = data.report;
+    const { currencies, branches, taxes, payments, months, month_taxes: monthTaxes } = data.report;
     if (!currencies.length) {
+      $('#tiles').innerHTML = '';
       $('#report').innerHTML = `<p class="notice">No fiscal receipts for ${escapeHtml(data.scope)} in ${escapeHtml(data.label)}.</p>`;
       return;
     }
     const sum = field => currencies.reduce((total, row) => total + row[field], 0);
     const tile = (label, value, warn) => `<div class="tile ${warn ? 'warn' : ''}"><span>${escapeHtml(label)}</span><strong>${escapeHtml(value)}</strong></div>`;
+    const listTile = (label, value, status) => `<button type="button" class="tile ${value > 0 ? 'warn' : ''}" data-open="${status}"><span>${label}</span><strong>${value}</strong></button>`;
     const credits = sum('credit_notes');
     const totals = currencies.map(row => ({ style: 'total', cells: [row.currency, 'TOTAL', '', money(row.total - row.tax), money(row.tax), money(row.total)] }));
-    $('#report').innerHTML = `
-      <div class="tiles">
+    $('#tiles').innerHTML = `
         ${currencies.map(row => tile(`${row.currency} net sales`, money(row.total)) + tile(`${row.currency} VAT`, money(row.tax))).join('')}
         ${tile('Receipts', `${sum('invoices')}${credits ? ` + ${credits} CN` : ''}`)}
-        ${tile('Flagged by ZIMRA', sum('flagged'), sum('flagged') > 0)}
-        ${tile('Waiting for ZIMRA', sum('pending'), sum('pending') > 0)}
-      </div>
+        ${listTile('Invalid at ZIMRA', sum('invalid'), 'invalid')}
+        ${listTile('Flagged by ZIMRA', sum('flagged'), 'flagged')}
+        ${listTile('Waiting for ZIMRA', sum('pending'), 'waiting')}`;
+    $('#report').innerHTML = `
       <h2>By branch</h2>
-      ${table([['Branch'], ['Device'], ['Currency'], ['Invoices', 1], ['Credit notes', 1], ['Flagged', 1], ['Net sales', 1], ['VAT', 1]],
-        branches.map(row => [row.branch, row.device_id, row.currency, row.invoices, row.credit_notes, row.flagged, money(row.total), money(row.tax)]))}
+      ${table([['Branch'], ['Device'], ['Currency'], ['Invoices', 1], ['Credit notes', 1], ['Invalid', 1], ['Flagged', 1], ['Net sales', 1], ['VAT', 1]],
+        branches.map(row => [row.branch, row.device_id, row.currency, row.invoices, row.credit_notes, row.invalid, row.flagged, money(row.total), money(row.tax)]))}
       <h2>Totals by tax rate</h2>
       <p class="sub">Credit notes are netted off (negative amounts).</p>
       ${table([['Currency'], ['Tax'], ['Lines', 1], ['Excl. tax', 1], ['Tax', 1], ['Incl. tax', 1]],
@@ -123,10 +160,79 @@
       <div class="pair">
         <section><h2>By payment method</h2>${table([['Currency'], ['Method'], ['Amount', 1]], payments.map(row => [row.currency, row.method, money(row.amount)]))}</section>
         <section><h2>By month</h2>${table([['Month'], ['Currency'], ['Receipts', 1], ['Total', 1], ['VAT', 1]], months.map(row => [monthName(row.month), row.currency, row.receipts, money(row.total), money(row.tax)]))}</section>
-      </div>
-      ${flaggedCount ? `<h2>Receipts flagged by ZIMRA (${flaggedCount})</h2>
-        <p class="sub">Accepted by ZIMRA but with validation errors. Red errors need attention.${flaggedCount > flagged.length ? ` Showing the first ${flagged.length}; the CSV has them all.` : ''}</p>
-        ${table([['Date'], ['Branch'], ['Invoice'], ['Global #', 1], ['Errors']], flagged.map(row => ({ style: row.red ? 'red' : '', cells: [row.date, row.branch, row.invoice_no, row.global_no, row.errors] })))}` : ''}`;
+      </div>`;
+  }
+
+  function listQuery() {
+    const params = query();
+    params.set('status', list.status);
+    const search = $('#search').value.trim();
+    if (search) params.set('q', search);
+    return params;
+  }
+
+  function renderReceipts(data) {
+    const names = { invalid: 'Invalid', flagged: 'All flagged', waiting: 'Waiting for ZIMRA' };
+    document.querySelectorAll('[data-list]').forEach(button => {
+      button.textContent = `${names[button.dataset.list]} (${data.counts[button.dataset.list]})`;
+      button.setAttribute('aria-pressed', String(button.dataset.list === list.status));
+    });
+    const more = data.invalid_other_months;
+    $('#other-months').hidden = !more || list.status === 'waiting';
+    $('#other-months').innerHTML = `${more} invalid receipt${more === 1 ? ' is' : 's are'} in months you have not picked. <button class="button" type="button" id="all-months">Show all months</button>`;
+    const kinds = { CreditNote: 'Credit note', DebitNote: 'Debit note' };
+    const none = { invalid: 'No invalid receipts here.', flagged: 'No receipts flagged by ZIMRA here.', waiting: 'No receipts waiting for ZIMRA here.' };
+    const head = [['Date'], ['Branch'], ['Invoice'], ['Global #', 1], ['Day', 1], ['ZIMRA ID', 1], ['Type'], ['Total', 1], ['VAT', 1], ['ZIMRA says']];
+    $('#receipts').innerHTML = !data.receipts.length ? `<p class="notice">${none[list.status]}</p>` : `<div class="table-wrap"><table>
+      <thead><tr>${head.map(([name, numeric]) => `<th class="${numeric ? 'num' : ''}">${name}</th>`).join('')}</tr></thead>
+      <tbody>${data.receipts.map(row => `<tr>
+        <td>${escapeHtml(row.date)}</td><td>${escapeHtml(row.branch)}<br><small>${row.device_id}</small></td><td>${escapeHtml(row.invoice_no)}</td>
+        <td class="num">${row.global_no}</td><td class="num">${row.fiscal_day_no ?? ''}</td><td class="num">${row.receipt_id || '-'}</td>
+        <td>${escapeHtml(kinds[row.type] || 'Invoice')}</td><td class="num">${escapeHtml(row.currency)} ${money(row.total)}</td><td class="num">${money(row.tax)}</td>
+        <td>${row.pending ? '<span class="reason"><span class="badge">Waiting</span> not sent or no answer yet</span>' : ''}${row.errors.map(error => {
+          const red = error.color.toLowerCase() === 'red';
+          return `<span class="reason"><span class="badge ${red ? 'invalid' : ''}">${red ? 'Invalid' : escapeHtml(error.color || 'Warning')}</span> <b>${escapeHtml(error.code)}</b> ${escapeHtml(error.description)}</span>`;
+        }).join('')}</td></tr>`).join('')}</tbody></table></div>`;
+    $('#pager').hidden = data.pages < 2;
+    $('#page-label').textContent = `Page ${data.page} of ${data.pages}`;
+    $('#prev').disabled = data.page <= 1;
+    $('#next').disabled = data.page >= data.pages;
+    list.page = data.page;
+  }
+
+  // Reads JSON; `text` lets a refresh skip redrawing when nothing changed.
+  async function getJson(url) {
+    const response = await fetch(url, { cache: 'no-store' });
+    if (!response.ok || response.redirected) throw new Error('Could not load the report. Sign in again and retry.');
+    const text = await response.text();
+    return { text, data: JSON.parse(text) };
+  }
+
+  async function loadReceipts() {
+    const request = ++list.latest;
+    const params = listQuery();
+    $('#list-csv').href = `/api/fiscal/report/csv/?${params}`;
+    params.set('page', list.page);
+    try {
+      const { text, data } = await getJson(`/api/fiscal/report/receipts/?${params}`);
+      if (request !== list.latest) return;
+      $('#problems').hidden = false;
+      const key = list.status + text;
+      if (key !== list.shown) renderReceipts(data);
+      list.shown = key;
+    } catch (error) {
+      if (request !== list.latest) return;
+      list.shown = '';
+      $('#problems').hidden = false;
+      $('#pager').hidden = true;
+      $('#receipts').innerHTML = `<p class="notice">${escapeHtml(error.message)}</p>`;
+    }
+  }
+
+  function openList(status) {
+    list.status = status;
+    list.page = 1;
+    return loadReceipts();
   }
 
   function renderDevices(data) {
@@ -142,16 +248,24 @@
     });
   }
 
-  async function load() {
+  // `quiet` is the refresh every minute: it keeps what is on screen until new figures arrive.
+  async function load(quiet = false) {
+    clearTimeout(refreshTimer);
     const request = ++latest;
     const params = query();
-    $('#status').textContent = 'Loading...';
-    for (const link of ['#pdf', '#csv']) $(link).setAttribute('aria-disabled', 'true');
+    if (!quiet) {
+      $('#status').textContent = 'Loading...';
+      for (const link of ['#pdf', '#csv']) $(link).setAttribute('aria-disabled', 'true');
+      list.page = 1;
+    }
+    loadReceipts();
     try {
-      const response = await fetch(`/api/fiscal/report/?${params}`, { cache: 'no-store' });
-      if (!response.ok || response.redirected) throw new Error('Could not load the report. Sign in again and retry.');
-      const data = await response.json();
+      const { text, data } = await getJson(`/api/fiscal/report/?${params}`);
       if (request !== latest) return;
+      const updated = () => { $('#status').textContent = `${data.scope}, ${data.label}. Updated ${new Date().toLocaleTimeString()}, refreshes every minute.`; };
+      if (quiet && text === shown) { updated(); return; }
+      shown = text;
+      months = data.months;
       const branchNames = new Map(data.devices.map(device => [device.branch.toLowerCase(), device.branch]));
       fill(controls.branch, [['', 'All branches'], ...[...branchNames.values()].map(name => [name, name])], controls.branch.value);
       const devices = data.devices.filter(device => !controls.branch.value || device.branch.toLowerCase() === controls.branch.value.toLowerCase());
@@ -162,18 +276,58 @@
       $('#pdf').href = `/api/fiscal/report/pdf/?${query()}`;
       $('#csv').href = `/api/fiscal/report/csv/?${query()}`;
       for (const link of ['#pdf', '#csv']) $(link).setAttribute('aria-disabled', String(!data.report.currencies.length));
-      $('#status').textContent = `${data.scope}, ${data.label}`;
+      history.replaceState(null, '', `?${query()}`); // so reloading keeps the filters
+      updated();
     } catch (error) {
       if (request !== latest) return;
+      if (quiet) {
+        $('#status').textContent = 'Could not refresh. Showing the last figures; trying again in a minute.';
+        return;
+      }
+      shown = '';
+      $('#tiles').innerHTML = '';
       $('#report').innerHTML = '';
       $('#status').textContent = error.message;
+    } finally {
+      if (request === latest) refreshTimer = setTimeout(refresh, REFRESH_MS);
     }
   }
 
+  function refresh() {
+    if (!document.hidden) load(true);
+  }
+  // A hidden tab stops asking, and catches up when it is opened again.
+  document.addEventListener('visibilitychange', refresh);
+
+  document.querySelectorAll('[data-list]').forEach(button => button.addEventListener('click', () => openList(button.dataset.list)));
+  $('#tiles').addEventListener('click', event => {
+    const tile = event.target.closest('[data-open]');
+    if (!tile) return;
+    openList(tile.dataset.open);
+    $('#problems').scrollIntoView({ behavior: 'smooth' });
+  });
+  $('#other-months').addEventListener('click', event => {
+    if (event.target.id !== 'all-months') return;
+    controls.from.value = months[months.length - 1];
+    controls.to.value = months[0];
+    load();
+  });
+  let searchTimer = null;
+  $('#search').addEventListener('input', () => {
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(() => { list.page = 1; loadReceipts(); }, 300);
+  });
+  $('#prev').addEventListener('click', () => { list.page -= 1; loadReceipts(); });
+  $('#next').addEventListener('click', () => { list.page += 1; loadReceipts(); });
+
   controls.branch.addEventListener('change', () => { controls.device.value = ''; load(); });
-  controls.device.addEventListener('change', load);
+  controls.device.addEventListener('change', () => load());
   controls.from.addEventListener('change', () => { if (controls.to.value < controls.from.value) controls.to.value = controls.from.value; load(); });
   controls.to.addEventListener('change', () => { if (controls.from.value > controls.to.value) controls.from.value = controls.to.value; load(); });
+  // Filters kept in the address; the lists fill in once the report arrives.
+  for (const [name, value] of new URLSearchParams(location.search)) {
+    if (controls[name] && value) controls[name].add(new Option(value, value, true, true));
+  }
   load();
 </script>
 </body>

@@ -5146,7 +5146,7 @@ class FiscalReportTests(TestCase):
 		self.assertEqual((usd['invoices'], usd['credit_notes'], float(usd['total']), float(usd['tax'])), (1, 1, 6.55, 0.88))
 		self.assertEqual((zwg['flagged'], float(zwg['total'])), (1, 20))
 		self.assertEqual([(row['currency'], row['code'], row['percent'], float(row['excl'])) for row in data['report']['taxes']], [('USD', 'A', '15.50', 5.67), ('ZWG', 'C', '0.00', 20)])
-		self.assertTrue(data['report']['flagged'][0]['red'])
+		self.assertEqual((usd['invalid'], zwg['invalid']), (0, 1))
 		self.assertEqual(data['missing_branches'], ['BranchC'])
 		self.assertEqual([row['currency'] for row in self.report(branch='BranchA')['report']['currencies']], ['USD'])
 		both = self.report(to='2026-12')['report']
@@ -5187,8 +5187,35 @@ class FiscalReportTests(TestCase):
 		self.assertTrue(response.content.startswith(b'%PDF'))
 		self.assertEqual(self.client.get('/api/fiscal/report/pdf/', {'from': '2020-01'}).status_code, 200)
 
+	def test_invalid_flagged_and_waiting_lists(self):
+		def error(color, code='RCPT020'):
+			return {'code': code, 'color': color, 'description': f'{color} problem'}
+		self.upload('BranchA', 101, [
+			self.receipt(1), self.receipt(2, errors=[error('Yellow'), error('red', 'RCPT013')]), self.receipt(3, errors=[error('Yellow')]),
+			self.receipt(4, pending=True, receipt_id=0), self.receipt(5, date='2026-10-05T10:00:00', errors=[error('Red')]),
+		])
+		self.upload('BranchB', 202, [self.receipt(n, date=f'2026-11-12T10:{n:02}:00', errors=[error('Red')]) for n in range(1, 56)])
+		def receipts(**query):
+			return self.client.get('/api/fiscal/report/receipts/', {'from': '2026-11', 'to': '2026-11', **query}).json()
+		everything = receipts()
+		self.assertEqual(everything['counts'], {'invalid': 56, 'flagged': 57, 'waiting': 1})
+		self.assertEqual((len(everything['receipts']), everything['pages'], everything['receipts'][0]['global_no']), (50, 2, 55))
+		self.assertEqual([row['branch'] for row in receipts(page=2)['receipts']], ['BranchB'] * 5 + ['BranchA'])
+		self.assertEqual(receipts(page='999')['page'], 2)
+		branch = receipts(branch='BranchA')
+		self.assertEqual(([row['global_no'] for row in branch['receipts']], branch['invalid_other_months']), ([2], 1))
+		self.assertEqual(branch['receipts'][0]['errors'][1]['code'], 'RCPT013')
+		self.assertEqual([row['global_no'] for row in receipts(branch='BranchA', status='flagged')['receipts']], [3, 2])
+		self.assertEqual([row['global_no'] for row in receipts(status='waiting')['receipts']], [4])
+		self.assertEqual([row['branch'] for row in receipts(q='inv2', branch='BranchA')['receipts']], ['BranchA'])
+		self.assertEqual(receipts(q='zzz')['receipts'], [])
+		self.assertEqual(self.client.get('/api/fiscal/report/receipts/', {'status': 'other'}).status_code, 400)
+		response = self.client.get('/api/fiscal/report/csv/', {'from': '2026-11', 'branch': 'BranchA', 'status': 'invalid'})
+		self.assertEqual(len(b''.join(response.streaming_content).decode().splitlines()), 2)
+		self.assertIn('Invalid_Fiscal_Report', response['Content-Disposition'])
+
 	def test_reports_are_for_superusers(self):
 		self.assertEqual(self.client.get('/tax-reports/').status_code, 200)
 		self.client.force_login(get_user_model().objects.create_user(username='clerk3', password='ClerkPass4182!'))
-		for url in ['/tax-reports/', '/api/fiscal/report/', '/api/fiscal/report/csv/', '/api/fiscal/report/pdf/']:
+		for url in ['/tax-reports/', '/api/fiscal/report/', '/api/fiscal/report/receipts/', '/api/fiscal/report/csv/', '/api/fiscal/report/pdf/']:
 			self.assertEqual(self.client.get(url).status_code, 302)
